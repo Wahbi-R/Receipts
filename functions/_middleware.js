@@ -13,37 +13,31 @@ export async function onRequest(context) {
   }
 
   try {
-    const headers = {
-      apikey: SUPABASE_KEY,
-      Authorization: `Bearer ${SUPABASE_KEY}`,
-    }
+    // One RPC (split_preview): once public read is closed, the split table and
+    // the photo folder list aren't readable with the anon key, only this summary.
+    if (!/^[0-9a-f-]{36}$/i.test(splitId)) return next()
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/split_preview`, {
+      method: 'POST',
+      headers: {
+        apikey: SUPABASE_KEY,
+        Authorization: `Bearer ${SUPABASE_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ p_id: splitId }),
+    })
+    const preview = res.ok ? await res.json() : null
+    if (!preview) return next()
 
-    const [splitRes, filesRes] = await Promise.all([
-      fetch(
-        `${SUPABASE_URL}/rest/v1/receipt_splits?id=eq.${splitId}&select=receipt,people&limit=1`,
-        { headers }
-      ),
-      fetch(`${SUPABASE_URL}/storage/v1/object/list/${BUCKET}`, {
-        method: 'POST',
-        headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prefix: `${splitId}/`, limit: 1 }),
-      }),
-    ])
-
-    const splits = await splitRes.json()
-    if (!splits.length) return next()
-
-    const { receipt, people } = splits[0]
-    const title = receipt.title || 'Receipt Split'
-    const names = people.map(p => p.name).join(', ')
-    const total = `$${Number(receipt.total).toFixed(2)}`
+    const title = preview.title || 'Receipt Split'
+    const people = preview.names || []
+    const names = people.join(', ')
+    const total = `$${Number(preview.total || 0).toFixed(2)}`
     const description = people.length
       ? `${total} split between ${names}`
       : `Total: ${total}`
 
-    const files = await filesRes.json()
-    const imageUrl = Array.isArray(files) && files.length
-      ? `${SUPABASE_URL}/storage/v1/object/public/${BUCKET}/${splitId}/${files[0].name}`
+    const imageUrl = preview.image
+      ? `${SUPABASE_URL}/storage/v1/object/public/${BUCKET}/${preview.image}`
       : null
 
     const canonical = url.toString()
