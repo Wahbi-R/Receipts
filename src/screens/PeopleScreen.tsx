@@ -1,10 +1,13 @@
 import { useState, useRef } from 'react'
 import { useSplitStore } from '../store/useSplitStore'
+import FriendSuggestions from '../components/FriendSuggestions'
+import { usePendingLinks } from '../lib/pendingLinks'
 
 export default function PeopleScreen() {
   const people = useSplitStore(s => s.people)
   const { addPerson, removePerson, setScreen } = useSplitStore()
   const [name, setName] = useState('')
+  const links = usePendingLinks(s => s.links)
   const inputRef = useRef<HTMLInputElement>(null)
 
   const handleAdd = () => {
@@ -46,6 +49,8 @@ export default function PeopleScreen() {
         </button>
       </div>
 
+      <FriendSuggestions />
+
       {people.length > 0 && (
         <div className="flex flex-wrap gap-2 min-h-12">
           {people.map(person => (
@@ -55,8 +60,9 @@ export default function PeopleScreen() {
               style={{ backgroundColor: person.color }}
             >
               <span>{person.name}</span>
+              {links[person.id] && <span title={links[person.id].kind === 'me' ? 'You' : 'Linked to their account'}>{links[person.id].kind === 'me' ? '· you' : '🔗'}</span>}
               <button
-                onClick={() => removePerson(person.id)}
+                onClick={() => { removePerson(person.id); usePendingLinks.getState().set(person.id, null) }}
                 className="w-4 h-4 rounded-full bg-white/30 hover:bg-white/50 flex items-center justify-center text-[10px] leading-none transition-colors"
               >
                 ✕

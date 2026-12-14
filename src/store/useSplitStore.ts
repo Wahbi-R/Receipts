@@ -158,6 +158,8 @@ interface SplitStore {
   removeItem(id: number): void
   addItem(): void
   setTitle(title: string): void
+  /** One person paid the whole bill (null: not set). Several payers come from WabWay. */
+  setPayer(personId: number | null): void
   updateMeta(field: 'subtotal' | 'discount' | 'tax' | 'tip', value: number): void
   addPerson(name: string): void
   removePerson(id: number): void
@@ -261,6 +263,10 @@ export const useSplitStore = create<SplitStore>((set, _get) => ({
   }),
 
   setTitle: (title) => set(s => ({ receipt: { ...s.receipt, title } })),
+
+  setPayer: (personId) => set(s => ({
+    receipt: { ...s.receipt, payers: personId === null ? undefined : { [personId]: s.receipt.total } },
+  })),
 
   updateMeta: (field, value) => set(s => ({
     receipt: { ...s.receipt, [field]: value },

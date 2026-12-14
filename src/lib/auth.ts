@@ -1,0 +1,111 @@
+// Optional sign-in with a wabble.ca account. Accounts live in WabWay's Supabase
+// project (one login for WabWay and Receipts); receipts data stays in the
+// Receipts project, whose functions check the account's token (x-wabble-token).
+// Keep every auth call in this file, so a different provider only touches here.
+import { createClient, type Session } from '@supabase/supabase-js'
+import { create } from 'zustand'
+
+const WABBLE_URL = 'https://vkrjwywagasubeoxeune.supabase.co'
+const WABBLE_KEY = 'sb_publishable_iYhURPaczWppp8B_8TfIQQ_K6-J1-ip'
+
+export const wabble = createClient(WABBLE_URL, WABBLE_KEY, {
+  auth: {
+    storageKey: 'wabble-auth',
+    persistSession: true,
+    autoRefreshToken: true,
+    detectSessionInUrl: true,
+    flowType: 'pkce',
+    // Passkeys are experimental in supabase-js; they're only offered when the
+    // project has them turned on (see `providers`).
+    experimental: { passkey: true },
+  },
+})
+
+export interface Providers { email: boolean; google: boolean; microsoft: boolean; passkeys: boolean }
+
+interface AuthState {
+  session: Session | null
+  ready: boolean
+  providers: Providers
+  /** Arrived from a "reset your password" email: ask for a new one. */
+  recovering: boolean
+}
+
+export const useAuth = create<AuthState>(() => ({
+  session: null,
+  ready: false,
+  providers: { email: true, google: false, microsoft: false, passkeys: false },
+  recovering: false,
+}))
+
+/** The token Receipts' functions accept as "signed in", if any. */
+export function accountToken(): string | null {
+  return useAuth.getState().session?.access_token ?? null
+}
+
+type SignedInHook = () => Promise<void> | void
+const onSignedIn: SignedInHook[] = []
+/** Run after every sign-in (e.g. move this device's History to the account). */
+export function whenSignedIn(fn: SignedInHook) { onSignedIn.push(fn) }
+
+export async function initAuth() {
+  const { data } = await wabble.auth.getSession()
+  useAuth.setState({ session: data.session, ready: true })
+  wabble.auth.onAuthStateChange((event, session) => {
+    useAuth.setState({ session })
+    if (event === 'PASSWORD_RECOVERY') useAuth.setState({ recovering: true })
+    if (event === 'SIGNED_IN') for (const fn of onSignedIn) void fn()
+  })
+  // Which sign-in buttons to show: only what the project has turned on.
+  try {
+    const res = await fetch(`${WABBLE_URL}/auth/v1/settings`, { headers: { apikey: WABBLE_KEY } })
+    const s = await res.json()
+    useAuth.setState({
+      providers: {
+        email: !!s.external?.email,
+        google: !!s.external?.google,
+        microsoft: !!s.external?.azure,
+        passkeys: !!s.passkeys_enabled,
+      },
+    })
+  } catch { /* keep the defaults */ }
+  if (data.session) for (const fn of onSignedIn) void fn()
+}
+
+const back = () => `${window.location.origin}${window.location.pathname}`
+
+function check<T extends { error: { message: string } | null }>(res: T): T {
+  if (res.error) throw new Error(res.error.message)
+  return res
+}
+
+export const signIn = async (email: string, password: string) =>
+  check(await wabble.auth.signInWithPassword({ email: email.trim(), password }))
+
+/** Returns true when they have to confirm their email before signing in. */
+export async function signUp(email: string, password: string, displayName: string) {
+  const res = check(await wabble.auth.signUp({
+    email: email.trim(), password,
+    options: { emailRedirectTo: back(), data: { display_name: displayName.trim() || undefined } },
+  }))
+  return !res.data.session
+}
+
+export const resetPassword = async (email: string) =>
+  check(await wabble.auth.resetPasswordForEmail(email.trim(), { redirectTo: back() }))
+
+export async function setNewPassword(password: string) {
+  check(await wabble.auth.updateUser({ password }))
+  useAuth.setState({ recovering: false })
+}
+
+export const signInWith = async (provider: 'google' | 'azure') =>
+  check(await wabble.auth.signInWithOAuth({
+    provider, options: { redirectTo: back(), ...(provider === 'azure' ? { scopes: 'email' } : {}) },
+  }))
+
+export const signInWithPasskey = async () => check(await wabble.auth.signInWithPasskey())
+
+export const addPasskey = async () => check(await wabble.auth.registerPasskey())
+
+export const signOut = async () => { await wabble.auth.signOut() }

@@ -1,6 +1,7 @@
 import { useSplitStore, STEP_ORDER } from '../store/useSplitStore'
 import type { Screen } from '../types'
 import SaveStatus from './SaveStatus'
+import { useAuth } from '../lib/auth'
 
 const STEPS: { id: Screen; label: string }[] = [
   { id: 'upload',  label: 'Upload'  },
@@ -14,6 +15,8 @@ export default function Header() {
   const screen = useSplitStore(s => s.screen)
   const maxStepIdx = useSplitStore(s => s.maxStepIdx)
   const setScreen = useSplitStore(s => s.setScreen)
+  const user = useAuth(s => s.session?.user)
+  const userName = (user?.user_metadata?.display_name as string | undefined) ?? user?.email ?? ''
 
   const stepIdx = STEP_ORDER.indexOf(screen)
   const canGoBack = stepIdx > 0
@@ -39,9 +42,18 @@ export default function Header() {
         <button
           onClick={() => setScreen('history')}
           className="text-xl opacity-60 hover:opacity-100 transition-opacity p-1 rounded-lg"
-          title="Recent splits"
+          title="Your splits"
         >
           🕐
+        </button>
+        <button
+          onClick={() => setScreen('account')}
+          className={user
+            ? 'w-7 h-7 rounded-full bg-emerald-500 text-white text-xs font-bold flex items-center justify-center'
+            : 'text-xl opacity-60 hover:opacity-100 transition-opacity p-1 rounded-lg'}
+          title={user ? `Signed in as ${userName}` : 'Sign in'}
+        >
+          {user ? (userName.trim()[0] ?? '?').toUpperCase() : '👤'}
         </button>
         </div>
       </div>

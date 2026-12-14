@@ -1,7 +1,9 @@
 import { useEffect } from 'react'
 import { useSplitStore } from './store/useSplitStore'
-import { checkUrlForSplit, subscribeToSplit } from './lib/supabase'
+import { checkUrlForSplit, subscribeToSplit, loadHistory } from './lib/supabase'
 import { startAutosave } from './lib/autosave'
+import { initAuth, whenSignedIn, useAuth } from './lib/auth'
+import { callApi } from './lib/receiptsApi'
 import Toast from './components/Toast'
 import Header from './components/Header'
 import LoadingOverlay from './components/LoadingOverlay'
@@ -11,12 +13,22 @@ import PeopleScreen from './screens/PeopleScreen'
 import AssignScreen from './screens/AssignScreen'
 import SummaryScreen from './screens/SummaryScreen'
 import HistoryScreen from './screens/HistoryScreen'
+import AccountScreen from './screens/AccountScreen'
 
 export default function App() {
   const screen = useSplitStore(s => s.screen)
   const splitId = useSplitStore(s => s.splitId)
 
-  useEffect(() => { checkUrlForSplit() }, [])
+  const recovering = useAuth(s => s.recovering)
+
+  useEffect(() => {
+    // After signing in, this browser's History and "This is me" move to the account.
+    whenSignedIn(() => callApi('link_account').then(() => {}, err => console.warn('link_account', err)))
+    void initAuth()
+    void importLocalHistory()
+    checkUrlForSplit()
+  }, [])
+  useEffect(() => { if (recovering) useSplitStore.getState().setScreen('account') }, [recovering])
   useEffect(() => startAutosave(), [])
   useEffect(() => (splitId ? subscribeToSplit(splitId) : undefined), [splitId])
 
@@ -32,7 +44,22 @@ export default function App() {
         {screen === 'assign'  && <AssignScreen />}
         {screen === 'summary' && <SummaryScreen />}
         {screen === 'history' && <HistoryScreen />}
+        {screen === 'account' && <AccountScreen />}
       </main>
     </div>
   )
+}
+
+/** History used to live only in this browser (localStorage, 5 days). Hand those
+ *  split ids to the server once, so they show up in the new History. */
+async function importLocalHistory() {
+  const FLAG = 'receipts_history_imported'
+  try {
+    if (localStorage.getItem(FLAG)) return
+    const ids = loadHistory().map(e => e.id)
+    if (ids.length) await callApi('import', { ids })
+    localStorage.setItem(FLAG, '1')
+  } catch (err) {
+    console.warn('history import', err)
+  }
 }

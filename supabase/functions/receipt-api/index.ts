@@ -1,0 +1,291 @@
+// POST /functions/v1/receipt-api — everything on receipts.wabble.ca that needs to
+// know who's asking. Body: { action, ...args }. Who: x-device-token (this browser)
+// and, when signed in, x-wabble-token (a wabble.ca account; _shared/identity.ts).
+//
+//   get          { id }                  a split by its link id + claims + photo names; adds it to History
+//   claim        { id, person_id }       "This is me"
+//   unclaim      { id, person_id }       undo — your own claim, or any claim on a split you made
+//   link_friend  { id, person_id, friend } creator ties a person to a friend's account (past split-mate or findable @username)
+//   history      { }                     every split you made, opened or claimed, newest first
+//   import       { ids }                 splits this browser made before History lived on the server
+//   hide         { id }                  take a split off your History
+//   link_account { }                    after signing in: move this browser's claims/History to the account
+//   profile      { display_name?, username?, discoverable? }  read or update your account profile
+//   find_user    { username }            exact @username lookup (only people who chose to be findable)
+//   friends      { }                     accounts you've been on a split with (for suggestions)
+import { cors, fail, json } from '../_shared/http.ts'
+import { identify, type Who } from '../_shared/identity.ts'
+import { db, IMAGE_BUCKET, rememberSplit, UUID } from '../_shared/db.ts'
+
+class ApiError extends Error {
+  constructor(public status: number, message: string) { super(message) }
+}
+const need = (cond: unknown, status: number, msg: string) => { if (!cond) throw new ApiError(status, msg) }
+
+type Args = Record<string, unknown>
+type Claim = { split_id: string; person_id: number; owner: string }
+
+function splitId(args: Args): string {
+  const id = String(args.id ?? '')
+  need(UUID.test(id), 422, 'id is not a valid split id')
+  return id
+}
+
+function requireOwner(who: Who): string {
+  need(who.owner, 401, 'Send x-device-token (or sign in) first')
+  return who.owner!
+}
+
+async function loadSplit(id: string) {
+  const { data } = await db.from('receipt_splits').select('*').eq('id', id).maybeSingle()
+  need(data, 404, "This split doesn't exist")
+  return data!
+}
+
+/** Claims as the caller may see them: whose they are only as "mine", "an account" or
+ *  "someone", plus the account's display name — never the owner string itself. */
+async function describeClaims(claims: Claim[], owner: string | null) {
+  const userIds = [...new Set(claims.filter(c => c.owner.startsWith('u:')).map(c => c.owner.slice(2)))]
+  const names = new Map<string, string | null>()
+  if (userIds.length) {
+    const { data } = await db.from('accounts').select('user_id, display_name, username').in('user_id', userIds)
+    for (const a of data ?? []) names.set(a.user_id, a.display_name ?? (a.username ? `@${a.username}` : null))
+  }
+  return claims.map(c => ({
+    person_id: c.person_id,
+    mine: !!owner && c.owner === owner,
+    account: c.owner.startsWith('u:'),
+    account_name: c.owner.startsWith('u:') ? names.get(c.owner.slice(2)) ?? null : null,
+  }))
+}
+
+async function claimsFor(ids: string[]): Promise<Claim[]> {
+  if (!ids.length) return []
+  const { data } = await db.from('split_claims').select('split_id, person_id, owner').in('split_id', ids)
+  return (data ?? []) as Claim[]
+}
+
+async function imageNames(id: string): Promise<string[]> {
+  const { data } = await db.storage.from(IMAGE_BUCKET).list(id)
+  return (data ?? []).map(f => f.name).filter(n => !isNaN(parseInt(n, 10)))
+    .sort((a, b) => parseInt(a, 10) - parseInt(b, 10))
+}
+
+/** Accounts that have been claimed on a split alongside one of yours. */
+async function friendOwners(owner: string): Promise<string[]> {
+  const { data: mine } = await db.from('split_claims').select('split_id').eq('owner', owner)
+  const { data: made } = await db.from('split_access').select('split_id').eq('owner', owner).eq('role', 'creator')
+  const ids = [...new Set([...(mine ?? []), ...(made ?? [])].map(r => r.split_id))]
+  const others = (await claimsFor(ids)).map(c => c.owner).filter(o => o !== owner && o.startsWith('u:'))
+  return [...new Set(others)]
+}
+
+const actions: Record<string, (who: Who, args: Args) => Promise<unknown>> = {
+  async get(who, args) {
+    const id = splitId(args)
+    const split = await loadSplit(id)
+    if (who.owner) await rememberSplit(who.owner, id, split.created_by === who.owner ? 'creator' : 'viewer')
+    return {
+      split,
+      claims: await describeClaims(await claimsFor([id]), who.owner),
+      images: await imageNames(id),
+      is_creator: !!who.owner && split.created_by === who.owner,
+    }
+  },
+
+  async claim(who, args) {
+    const owner = requireOwner(who)
+    const id = splitId(args)
+    const personId = Number(args.person_id)
+    const split = await loadSplit(id)
+    need((split.people as { id: number }[]).some(p => p.id === personId), 404, 'No such person on this split')
+    const claims = await claimsFor([id])
+    const taken = claims.find(c => c.person_id === personId)
+    need(!taken || taken.owner === owner, 409, 'Someone else already said this is them')
+    need(!claims.some(c => c.owner === owner && c.person_id !== personId), 409,
+      "You're already someone else on this split — undo that first")
+    if (!taken) await db.from('split_claims').insert({ split_id: id, person_id: personId, owner, claimed_by: owner })
+    await rememberSplit(owner, id, split.created_by === owner ? 'creator' : 'viewer')
+    return { claims: await describeClaims(await claimsFor([id]), owner) }
+  },
+
+  async unclaim(who, args) {
+    const owner = requireOwner(who)
+    const id = splitId(args)
+    const personId = Number(args.person_id)
+    const split = await loadSplit(id)
+    const claim = (await claimsFor([id])).find(c => c.person_id === personId)
+    need(claim, 404, 'Nobody has claimed this person')
+    need(claim!.owner === owner || split.created_by === owner, 403, 'Only they, or whoever made the split, can undo this')
+    await db.from('split_claims').delete().eq('split_id', id).eq('person_id', personId)
+    return { claims: await describeClaims(await claimsFor([id]), owner) }
+  },
+
+  async link_friend(who, args) {
+    const owner = requireOwner(who)
+    const id = splitId(args)
+    const personId = Number(args.person_id)
+    const friend = String(args.friend ?? '')
+    const split = await loadSplit(id)
+    need(split.created_by === owner, 403, 'Only whoever made the split can link people')
+    need((split.people as { id: number }[]).some(p => p.id === personId), 404, 'No such person on this split')
+    // Someone you've split with before, or who chose to be findable by @username.
+    const friendly = (await friendOwners(owner)).includes(`u:${friend}`) ||
+      !!(await db.from('accounts').select('user_id').eq('user_id', friend).eq('discoverable', true).maybeSingle()).data
+    need(UUID.test(friend) && friendly, 403, "You can only link people you've split with before, or find by @username")
+    const claims = await claimsFor([id])
+    need(!claims.some(c => c.person_id === personId), 409, 'This person is already claimed')
+    need(!claims.some(c => c.owner === `u:${friend}`), 409, "They're already someone else on this split")
+    await db.from('split_claims').insert({ split_id: id, person_id: personId, owner: `u:${friend}`, claimed_by: owner })
+    await rememberSplit(`u:${friend}`, id, 'viewer')
+    return { claims: await describeClaims(await claimsFor([id]), owner) }
+  },
+
+  async history(who) {
+    const owner = requireOwner(who)
+    const { data: access } = await db.from('split_access').select('split_id, role, hidden').eq('owner', owner)
+    const { data: mine } = await db.from('split_claims').select('split_id').eq('owner', owner)
+    const hidden = new Set((access ?? []).filter(a => a.hidden).map(a => a.split_id))
+    const roles = new Map((access ?? []).map(a => [a.split_id, a.role]))
+    const ids = [...new Set([...(access ?? []).map(a => a.split_id), ...(mine ?? []).map(c => c.split_id)])]
+      .filter(id => !hidden.has(id))
+    if (!ids.length) return { splits: [] }
+    const { data: splits } = await db.from('receipt_splits')
+      .select('id, created_at, updated_at, receipt, people, assignments, paid, created_by')
+      .in('id', ids).order('created_at', { ascending: false }).limit(300)
+    const claims = await claimsFor(ids)
+    const described = await describeClaims(claims, owner)
+    return {
+      splits: (splits ?? []).map(({ created_by, ...s }) => ({
+        ...s,
+        role: created_by === owner ? 'creator' : roles.get(s.id) ?? 'viewer',
+        claims: described.filter((_, i) => claims[i].split_id === s.id),
+      })),
+    }
+  },
+
+  async import(who, args) {
+    const owner = requireOwner(who)
+    const ids = (Array.isArray(args.ids) ? args.ids : []).map(String).filter(id => UUID.test(id)).slice(0, 100)
+    if (!ids.length) return { imported: 0 }
+    const { data: splits } = await db.from('receipt_splits').select('id, created_by').in('id', ids)
+    for (const s of splits ?? []) {
+      // This browser made these before History lived on the server.
+      if (!s.created_by) await db.from('receipt_splits').update({ created_by: owner }).eq('id', s.id)
+      await rememberSplit(owner, s.id, !s.created_by || s.created_by === owner ? 'creator' : 'viewer')
+    }
+    return { imported: (splits ?? []).length }
+  },
+
+  async hide(who, args) {
+    const owner = requireOwner(who)
+    const id = splitId(args)
+    await rememberSplit(owner, id, 'viewer')
+    await db.from('split_access').update({ hidden: true }).eq('owner', owner).eq('split_id', id)
+    return { hidden: true }
+  },
+
+  async link_account(who) {
+    need(who.userId && who.device, 401, 'Sign in first')
+    const user = `u:${who.userId}`, device = who.device!
+    // Claims: a person the account already claimed on the same split wins.
+    const { data: dev } = await db.from('split_claims').select('split_id, person_id').eq('owner', device)
+    const { data: acc } = await db.from('split_claims').select('split_id').eq('owner', user)
+    const accSplits = new Set((acc ?? []).map(c => c.split_id))
+    for (const c of dev ?? []) {
+      if (accSplits.has(c.split_id)) {
+        await db.from('split_claims').delete().eq('split_id', c.split_id).eq('person_id', c.person_id)
+      } else {
+        await db.from('split_claims').update({ owner: user }).eq('split_id', c.split_id).eq('person_id', c.person_id)
+      }
+    }
+    const { data: access } = await db.from('split_access').select('split_id, role').eq('owner', device)
+    for (const a of access ?? []) await rememberSplit(user, a.split_id, a.role)
+    await db.from('split_access').delete().eq('owner', device)
+    await db.from('receipt_splits').update({ created_by: user }).eq('created_by', device)
+    await ensureAccount(who)
+    return { linked: true, splits: (access ?? []).length }
+  },
+
+  async profile(who, args) {
+    need(who.userId, 401, 'Sign in first')
+    await ensureAccount(who)
+    const patch: Record<string, unknown> = {}
+    if (typeof args.display_name === 'string') patch.display_name = args.display_name.trim().slice(0, 60) || null
+    if (typeof args.discoverable === 'boolean') patch.discoverable = args.discoverable
+    if (args.username !== undefined) {
+      const u = args.username === null ? null : String(args.username).trim().replace(/^@/, '').toLowerCase()
+      need(u === null || /^[a-z0-9_.]{3,24}$/.test(u), 422, 'Usernames are 3–24 letters, numbers, _ or .')
+      patch.username = u
+    }
+    if (Object.keys(patch).length) {
+      const { error } = await db.from('accounts').update({ ...patch, updated_at: new Date().toISOString() })
+        .eq('user_id', who.userId)
+      need(!error || !String(error.message).includes('duplicate'), 409, 'That username is taken')
+      need(!error, 502, error?.message ?? '')
+    }
+    const { data } = await db.from('accounts').select('display_name, username, discoverable').eq('user_id', who.userId).single()
+    return { ...data, email: who.email }
+  },
+
+  async find_user(_who, args) {
+    const u = String(args.username ?? '').trim().replace(/^@/, '').toLowerCase()
+    if (!/^[a-z0-9_.]{3,24}$/.test(u)) return { user: null }
+    const { data } = await db.from('accounts').select('user_id, display_name, username')
+      .eq('username', u).eq('discoverable', true).maybeSingle()
+    return { user: data ? { id: data.user_id, name: data.display_name ?? `@${data.username}`, username: data.username } : null }
+  },
+
+  async friends(who) {
+    const owner = requireOwner(who)
+    const ids = (await friendOwners(owner)).map(o => o.slice(2))
+    if (!ids.length) return { friends: [] }
+    const { data: accts } = await db.from('accounts').select('user_id, display_name, username').in('user_id', ids)
+    // Fall back to the name they had on a shared split.
+    const { data: claims } = await db.from('split_claims').select('owner, person_id, split_id')
+      .in('owner', ids.map(i => `u:${i}`)).limit(500)
+    const splitIds = [...new Set((claims ?? []).map(c => c.split_id))]
+    const { data: splits } = splitIds.length
+      ? await db.from('receipt_splits').select('id, people').in('id', splitIds) : { data: [] }
+    const nameOn = (o: string) => {
+      for (const c of claims ?? []) {
+        if (c.owner !== o) continue
+        const p = (splits ?? []).find(s => s.id === c.split_id)?.people?.find((x: { id: number }) => x.id === c.person_id)
+        if (p) return p.name as string
+      }
+      return null
+    }
+    return {
+      friends: ids.map(id => {
+        const a = (accts ?? []).find(x => x.user_id === id)
+        return { id, name: a?.display_name ?? nameOn(`u:${id}`) ?? (a?.username ? `@${a.username}` : 'Friend'), username: a?.username ?? null }
+      }),
+    }
+  },
+}
+
+async function ensureAccount(who: Who) {
+  if (!who.userId) return
+  const { data } = await db.from('accounts').select('user_id').eq('user_id', who.userId).maybeSingle()
+  if (!data) await db.from('accounts').insert({ user_id: who.userId, display_name: who.name })
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors })
+  if (req.method !== 'POST') return fail(405, 'POST only')
+  let args: Args
+  try {
+    args = await req.json()
+  } catch {
+    return fail(422, 'Body must be JSON')
+  }
+  const fn = actions[String(args.action)]
+  if (!fn) return fail(400, `Unknown action: ${args.action}`)
+  try {
+    return json(await fn(await identify(req), args))
+  } catch (e) {
+    if (e instanceof ApiError) return fail(e.status, e.message)
+    console.error(e)
+    return fail(500, e instanceof Error ? e.message : String(e))
+  }
+})

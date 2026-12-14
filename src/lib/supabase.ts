@@ -1,14 +1,16 @@
+import { flushLinks } from './pendingLinks'
 import { createClient } from '@supabase/supabase-js'
 import { useSplitStore, syncSnapshot } from '../store/useSplitStore'
 import type { ReceiptImage } from '../store/useSplitStore'
-import type { Receipt, Person, Assignments, SupabaseSplit } from '../types'
+import type { Receipt, Person, Assignments } from '../types'
+import { callApi, postReceiptsApi, type SplitResponse } from './receiptsApi'
+import { adoptDeviceToken } from './identity'
+import { useClaims } from '../store/useClaims'
 
 export const SUPABASE_URL = 'https://syocailabsljnapwvaox.supabase.co'
 export const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InN5b2NhaWxhYnNsam5hcHd2YW94Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM4NzQ1MzcsImV4cCI6MjA5OTQ1MDUzN30.7AdIdZDPexgCJKMl0ma76kRFZFy0UkQDmlIPFYNDyU8'
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_KEY)
-
-const TABLE = 'receipt_splits'
 
 export interface HistoryEntry {
   id: string
@@ -59,94 +61,78 @@ export async function uploadImages(splitId: string, images: ReceiptImage[]): Pro
  * Returns the split's photos in order, or null if the upload failed.
  */
 export async function addImageToSplit(splitId: string, img: ReceiptImage): Promise<ReceiptImage[] | null> {
-  const { data: files } = await supabase.storage.from(IMAGE_BUCKET).list(splitId)
-  const used = new Set((files ?? []).map(f => parseInt(f.name, 10)).filter(n => !isNaN(n)))
+  const { images: names } = await callApi<SplitResponse>('get', { id: splitId })
+  const used = new Set(names.map(n => parseInt(n, 10)))
   let index = 0
   while (used.has(index)) index++
   if (!await uploadImage(splitId, index, img)) return null
-  return fetchSharedImages(splitId)
+  return fetchSharedImages(splitId, [...names, `${index}.${img.mediaType.split('/')[1]?.replace('jpeg', 'jpg') ?? 'jpg'}`])
 }
 
-async function fetchSharedImages(splitId: string): Promise<ReceiptImage[]> {
-  const { data: files, error } = await supabase.storage.from(IMAGE_BUCKET).list(splitId)
-  if (error || !files?.length) return []
+/** The split's photos, by the file names receipt-api lists (the bucket is public,
+ *  so each one downloads by its URL; listing the bucket isn't allowed). */
+async function fetchSharedImages(splitId: string, names: string[]): Promise<ReceiptImage[]> {
+  const ordered = [...names].sort((a, b) => parseInt(a, 10) - parseInt(b, 10))
+  const images = await Promise.all(ordered.map(async name => {
+    const { data } = supabase.storage.from(IMAGE_BUCKET).getPublicUrl(`${splitId}/${name}`)
+    try {
+      const res = await fetch(data.publicUrl)
+      if (!res.ok) return null
+      const bytes = new Uint8Array(await res.arrayBuffer())
+      let binary = ''
+      for (let j = 0; j < bytes.byteLength; j++) binary += String.fromCharCode(bytes[j])
+      const ext = name.split('.').pop() ?? 'jpg'
+      return { base64: btoa(binary), mediaType: ext === 'jpg' ? 'image/jpeg' : `image/${ext}` }
+    } catch {
+      return null
+    }
+  }))
+  return images.filter((i): i is ReceiptImage => !!i)
+}
 
-  const images: ReceiptImage[] = []
-  const ordered = [...files].sort((a, b) => parseInt(a.name, 10) - parseInt(b.name, 10))
-  for (const file of ordered) {
-    const path = `${splitId}/${file.name}`
-    const { data, error: dlError } = await supabase.storage.from(IMAGE_BUCKET).download(path)
-    if (dlError || !data) continue
-    const arrayBuffer = await data.arrayBuffer()
-    const bytes = new Uint8Array(arrayBuffer)
-    let binary = ''
-    for (let j = 0; j < bytes.byteLength; j++) binary += String.fromCharCode(bytes[j])
-    const base64 = btoa(binary)
-    const ext = file.name.split('.').pop() ?? 'jpg'
-    const mediaType = ext === 'jpg' ? 'image/jpeg' : `image/${ext}`
-    images.push({ base64, mediaType })
-  }
-  return images
+/** Load a split by its link id (receipt-api `get`, which also adds it to History). */
+export async function fetchSplit(id: string): Promise<SplitResponse> {
+  const res = await callApi<SplitResponse>('get', { id })
+  useClaims.getState().set(id, res.claims, res.is_creator)
+  return res
+}
+
+/** Open a split: the store, its claims, then its photos. */
+export async function openSplit(id: string) {
+  const { split, images } = await fetchSplit(id)
+  useSplitStore.getState().loadFromSupabase(split)
+  if (images.length) useSplitStore.getState().setImages(await fetchSharedImages(id, images))
 }
 
 export async function checkUrlForSplit() {
-  const id = new URLSearchParams(window.location.search).get('s')
+  const params = new URLSearchParams(window.location.search)
+  // "Link another device": this browser becomes the one that showed the QR code.
+  const link = params.get('link')
+  if (link) {
+    history.replaceState({}, '', window.location.pathname)
+    if (confirm('Link this browser to your other device? It will share the same History and "This is me" claims.')) {
+      if (adoptDeviceToken(link)) useSplitStore.getState().showToast('Linked — this browser is now the same as your other device')
+    }
+    return
+  }
+  const id = params.get('s')
   if (!id) return
 
-  const { setLoading, loadFromSupabase, setImages } = useSplitStore.getState()
+  const { setLoading } = useSplitStore.getState()
   setLoading(true, 'Loading split…')
-
   try {
-    const { data, error } = await supabase
-      .from(TABLE)
-      .select('*')
-      .eq('id', id)
-      .single()
-
-    if (error || !data) {
+    await openSplit(id)
+  } catch (e: unknown) {
+    const status = (e as { status?: number }).status
+    if (status === 404 || status === 422) {
       alert("This split link doesn't exist.")
       history.replaceState({}, '', window.location.pathname)
     } else {
-      loadFromSupabase(data as SupabaseSplit)
-      const images = await fetchSharedImages(id)
-      if (images.length) setImages(images)
+      alert('Failed to load split: ' + (e as Error).message)
     }
-  } catch (e: unknown) {
-    alert('Failed to load split: ' + (e as Error).message)
   } finally {
     setLoading(false)
   }
-}
-
-const WABWAY_URL = 'https://audio.wabble.ca'
-
-/** Statuses meaning the Edge Function itself isn't usable (missing, not set up,
- *  out of time) rather than a real answer, so the phone server is tried instead. */
-const FALLBACK_STATUSES = new Set([401, 403, 404, 503, 504, 546])
-
-/**
- * POST to a Receipts Edge Function (supabase/functions/<fn>), falling back to
- * the same endpoint on wabway-server (on the phone) if the function can't be
- * reached. Either way the response is the same shape; errors are { detail }.
- */
-export async function postReceiptsApi(fn: string, serverPath: string, body: unknown): Promise<Response> {
-  const payload = JSON.stringify(body)
-  try {
-    const res = await fetch(`${SUPABASE_URL}/functions/v1/${fn}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` },
-      body: payload,
-    })
-    if (!FALLBACK_STATUSES.has(res.status)) return res
-    console.warn(`${fn} returned ${res.status}; trying ${serverPath} on the server`)
-  } catch (err) {
-    console.warn(`${fn} unreachable; trying ${serverPath} on the server`, err)
-  }
-  return fetch(`${WABWAY_URL}${serverPath}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: payload,
-  })
 }
 
 export async function saveSplit(
@@ -189,6 +175,8 @@ export async function saveSplit(
   if (!id) {
     store.setSplitId(row.id)
     saveToLocalHistory(row, r.total, p.map(pp => pp.name), r.title, r.currency)
+    useClaims.getState().set(row.id, [], true)
+    void flushLinks(row.id)
   }
   return row.id
 }
@@ -207,25 +195,26 @@ function saveToLocalHistory(
   } catch { /* ignore */ }
 }
 
-/** Keep this device in sync with everyone else viewing the split. Returns an unsubscribe fn. */
+/** Keep this device in sync with everyone else viewing the split. Every change
+ *  (from the site, WabWay or the AI tools) is broadcast on split-<id> by a database
+ *  trigger; on each one, re-read the split. Returns an unsubscribe fn. */
 export function subscribeToSplit(splitId: string): () => void {
-  const channel = supabase
-    .channel(`split-${splitId}`)
-    .on(
-      'postgres_changes',
-      { event: 'UPDATE', schema: 'public', table: TABLE, filter: `id=eq.${splitId}` },
-      // Refetch rather than trusting payload.new: Postgres leaves large unchanged
-      // jsonb columns (e.g. the receipt) out of change events.
-      async () => {
-        const { data } = await supabase.from(TABLE).select('*').eq('id', splitId).single()
-        if (data) useSplitStore.getState().applyRemoteSplit(data as SupabaseSplit)
+  let pending: ReturnType<typeof setTimeout> | null = null
+  const refresh = () => {
+    if (pending) clearTimeout(pending)
+    pending = setTimeout(async () => {
+      try {
+        const { split, images } = await fetchSplit(splitId)
+        useSplitStore.getState().applyRemoteSplit(split)
         // Someone may have added a receipt photo
-        const { data: files } = await supabase.storage.from(IMAGE_BUCKET).list(splitId)
-        if (files && files.length !== useSplitStore.getState().images.length) {
-          useSplitStore.getState().setImages(await fetchSharedImages(splitId))
+        if (images.length !== useSplitStore.getState().images.length) {
+          useSplitStore.getState().setImages(await fetchSharedImages(splitId, images))
         }
-      },
-    )
-    .subscribe()
-  return () => { supabase.removeChannel(channel) }
+      } catch (e) {
+        console.warn('Live update failed:', e)
+      }
+    }, 300)
+  }
+  const channel = supabase.channel(`split-${splitId}`).on('broadcast', { event: 'changed' }, refresh).subscribe()
+  return () => { if (pending) clearTimeout(pending); supabase.removeChannel(channel) }
 }

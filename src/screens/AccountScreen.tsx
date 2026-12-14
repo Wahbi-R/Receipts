@@ -1,0 +1,215 @@
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import QRCode from 'qrcode'
+import { useSplitStore } from '../store/useSplitStore'
+import {
+  useAuth, signIn, signUp, resetPassword, setNewPassword, signInWith,
+  signInWithPasskey, addPasskey, signOut,
+} from '../lib/auth'
+import { callApi, type Profile } from '../lib/receiptsApi'
+import { deviceLinkUrl } from '../lib/identity'
+
+const input = 'w-full rounded-xl border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-900 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-emerald-500'
+const primary = 'w-full rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-semibold py-2.5 text-sm active:scale-[.98] transition-all disabled:opacity-50'
+const secondary = 'w-full rounded-xl border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 font-semibold py-2.5 text-sm hover:bg-gray-50 dark:hover:bg-gray-700 active:scale-[.98] transition-all disabled:opacity-50'
+
+function Card({ title, children, note }: { title: string; children: ReactNode; note?: string }) {
+  return (
+    <section className="rounded-2xl bg-white dark:bg-gray-800 shadow-sm px-4 py-4 flex flex-col gap-3">
+      <div>
+        <h2 className="font-semibold">{title}</h2>
+        {note && <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{note}</p>}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+/** Runs an auth action, showing its error (or a success note) under the form. */
+function useAction() {
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<{ text: string; error: boolean } | null>(null)
+  const run = async (fn: () => Promise<unknown>) => {
+    setBusy(true); setMsg(null)
+    try {
+      const ok = await fn()
+      if (typeof ok === 'string') setMsg({ text: ok, error: false })
+    } catch (e) {
+      setMsg({ text: (e as Error).message, error: true })
+    } finally {
+      setBusy(false)
+    }
+  }
+  const note = msg && <p className={`text-xs ${msg.error ? 'text-rose-600' : 'text-emerald-600'}`}>{msg.text}</p>
+  return { busy, run, note }
+}
+
+export default function AccountScreen() {
+  const setScreen = useSplitStore(s => s.setScreen)
+  const { session, ready, recovering } = useAuth()
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex items-center justify-between">
+        <h1 className="text-2xl font-bold tracking-tight">{session ? 'Your account' : 'Sign in'}</h1>
+        <button onClick={() => setScreen('upload')}
+          className="text-sm text-emerald-500 font-semibold hover:text-emerald-600 transition-colors">← Back</button>
+      </div>
+      {!ready ? null : recovering ? <NewPassword /> : session ? <SignedIn /> : <SignedOut />}
+      <LinkDevice />
+    </div>
+  )
+}
+
+function SignedOut() {
+  const providers = useAuth(s => s.providers)
+  const [mode, setMode] = useState<'in' | 'up' | 'forgot'>('in')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [name, setName] = useState('')
+  const { busy, run, note } = useAction()
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    void run(async () => {
+      if (mode === 'in') { await signIn(email, password); return }
+      if (mode === 'forgot') { await resetPassword(email); return 'Check your email for a link to set a new password.' }
+      const needsConfirm = await signUp(email, password, name)
+      return needsConfirm ? `Almost done: we sent a confirmation link to ${email.trim()}.` : undefined
+    })
+  }
+
+  return (
+    <Card title={mode === 'up' ? 'Create a wabble.ca account' : mode === 'forgot' ? 'Reset your password' : 'Sign in with your wabble.ca account'}
+      note="Optional. Keeps your splits and who owes you across devices. Any email works.">
+      <form onSubmit={submit} className="flex flex-col gap-2">
+        {mode === 'up' && <input className={input} placeholder="Your name (what friends call you)" value={name}
+          onChange={e => setName(e.target.value)} autoComplete="name" />}
+        <input className={input} type="email" required placeholder="Email" value={email}
+          onChange={e => setEmail(e.target.value)} autoComplete="email" />
+        {mode !== 'forgot' && <input className={input} type="password" required minLength={8} placeholder="Password"
+          value={password} onChange={e => setPassword(e.target.value)}
+          autoComplete={mode === 'up' ? 'new-password' : 'current-password'} />}
+        <button className={primary} disabled={busy}>
+          {mode === 'up' ? 'Create account' : mode === 'forgot' ? 'Send reset link' : 'Sign in'}
+        </button>
+        {note}
+      </form>
+      <div className="flex justify-between text-xs">
+        <button onClick={() => setMode(mode === 'up' ? 'in' : 'up')} className="text-emerald-600 font-semibold">
+          {mode === 'up' ? 'I have an account' : 'Create an account'}
+        </button>
+        {mode !== 'forgot' && <button onClick={() => setMode('forgot')} className="text-gray-400">Forgot password?</button>}
+      </div>
+      {(providers.google || providers.microsoft || providers.passkeys) && (
+        <div className="flex flex-col gap-2 pt-1">
+          <p className="text-center text-[11px] text-gray-400">or</p>
+          {providers.passkeys && <button className={secondary} disabled={busy} onClick={() => run(signInWithPasskey)}>🔑 Sign in with a passkey</button>}
+          {providers.google && <button className={secondary} disabled={busy} onClick={() => run(() => signInWith('google'))}>Continue with Google</button>}
+          {providers.microsoft && <button className={secondary} disabled={busy} onClick={() => run(() => signInWith('azure'))}>Continue with Microsoft / Outlook</button>}
+        </div>
+      )}
+    </Card>
+  )
+}
+
+function NewPassword() {
+  const [password, setPassword] = useState('')
+  const { busy, run, note } = useAction()
+  return (
+    <Card title="Set a new password">
+      <form className="flex flex-col gap-2" onSubmit={e => {
+        e.preventDefault()
+        void run(async () => { await setNewPassword(password); return 'Password updated.' })
+      }}>
+        <input className={input} type="password" required minLength={8} placeholder="New password" value={password}
+          onChange={e => setPassword(e.target.value)} autoComplete="new-password" />
+        <button className={primary} disabled={busy}>Save password</button>
+        {note}
+      </form>
+    </Card>
+  )
+}
+
+function SignedIn() {
+  const user = useAuth(s => s.session!.user)
+  const passkeys = useAuth(s => s.providers.passkeys)
+  const [profile, setProfile] = useState<Profile | null>(null)
+  const [name, setName] = useState('')
+  const [username, setUsername] = useState('')
+  const { busy, run, note } = useAction()
+  const passkey = useAction()
+
+  useEffect(() => {
+    callApi<Profile>('profile').then(p => {
+      setProfile(p); setName(p.display_name ?? ''); setUsername(p.username ?? '')
+    }).catch(() => {})
+  }, [user.id])
+
+  const save = (patch: Partial<Profile>) => run(async () => {
+    const p = await callApi<Profile>('profile', patch)
+    setProfile(p); setName(p.display_name ?? ''); setUsername(p.username ?? '')
+    return 'Saved'
+  })
+
+  return (
+    <>
+      <Card title={profile?.display_name || user.email || 'Your account'} note={`Signed in as ${user.email}`}>
+        <form className="flex flex-col gap-2" onSubmit={e => {
+          e.preventDefault()
+          void save({ display_name: name, username: username.trim() ? username : null })
+        }}>
+          <label className="text-xs text-gray-500">Name friends see
+            <input className={`${input} mt-1`} value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Wab" />
+          </label>
+          <label className="text-xs text-gray-500">Username
+            <div className="flex items-center mt-1">
+              <span className="text-gray-400 mr-1">@</span>
+              <input className={input} value={username} placeholder="pick one (optional)"
+                onChange={e => setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_.]/g, ''))} maxLength={24} />
+            </div>
+          </label>
+          <label className="flex items-start gap-2 text-sm py-1">
+            <input type="checkbox" className="mt-1 accent-emerald-500" checked={!!profile?.discoverable}
+              disabled={busy || !profile} onChange={e => void save({ discoverable: e.target.checked })} />
+            <span>Let friends find me by my exact @username
+              <span className="block text-xs text-gray-400">They can then link you on a split. Your email is never shown.</span></span>
+          </label>
+          <button className={primary} disabled={busy}>Save</button>
+          {note}
+        </form>
+      </Card>
+
+      {passkeys && (
+        <Card title="Passkeys" note="Sign in with your fingerprint, face or phone instead of a password.">
+          <button className={secondary} disabled={passkey.busy}
+            onClick={() => passkey.run(async () => { await addPasskey(); return 'Passkey added' })}>🔑 Add a passkey</button>
+          {passkey.note}
+        </Card>
+      )}
+
+      <button className={secondary} onClick={() => void signOut()}>Sign out</button>
+    </>
+  )
+}
+
+/** Shows a QR code that makes another browser "this one" (same History and
+ *  claims), with or without an account. */
+function LinkDevice() {
+  const [qr, setQr] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
+  const url = deviceLinkUrl()
+  const show = async () => setQr(qr ? null : await QRCode.toDataURL(url, { margin: 1, width: 220 }))
+  return (
+    <Card title="Use on another device"
+      note="Scan with your other phone or laptop to share this browser's splits without an account. Only show it to yourself: whoever scans it can act as you here.">
+      <button className={secondary} onClick={show}>{qr ? 'Hide QR code' : 'Show QR code'}</button>
+      {qr && (
+        <div className="flex flex-col items-center gap-2">
+          <img src={qr} alt="Link this device" className="w-48 h-48 rounded-lg bg-white p-1" />
+          <button className="text-xs text-emerald-600 font-semibold" onClick={async () => {
+            await navigator.clipboard.writeText(url); setCopied(true)
+          }}>{copied ? 'Copied' : 'Copy link instead'}</button>
+        </div>
+      )}
+    </Card>
+  )
+}

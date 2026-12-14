@@ -37,11 +37,15 @@ export interface Person {
 /** itemId → { personId: weight }  weight=portions (e.g. 2 means twice as much) */
 export type Assignments = Record<number, Record<number, number>>
 
-export type Screen = 'upload' | 'items' | 'people' | 'assign' | 'summary' | 'history'
+export type Screen = 'upload' | 'items' | 'people' | 'assign' | 'summary' | 'history' | 'account'
 
 export interface HistoryEntry {
   ts: string
   msg: string
+  /** Who made the change, stamped by the server: the person they claimed on this
+   *  split, or their account name; null when they hadn't said who they are. */
+  by?: string | null
+  by_account?: boolean
 }
 
 export interface SupabaseSplit {

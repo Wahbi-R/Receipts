@@ -1,7 +1,7 @@
 // CORS + JSON helpers shared by the Receipts Edge Functions.
 export const cors = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-device-token, x-wabble-token',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 }
 

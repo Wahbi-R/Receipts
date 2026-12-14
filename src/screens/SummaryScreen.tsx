@@ -7,6 +7,7 @@ import type { HistoryEntry } from '../types'
 import { useFlash, FLASH_CLASS } from '../hooks/useFlash'
 import { useMoney, useAltMoney, useCurrencies, formatMoney } from '../lib/money'
 import { useItemNames } from '../lib/names'
+import ClaimControls from '../components/ClaimControls'
 
 function UnaccountedWarning({ list, extrasRate, onFix }: { list: UnaccountedItem[]; extrasRate: number; onFix: () => void }) {
   const money = useMoney()
@@ -69,7 +70,14 @@ function HistoryTimeline({ entries }: { entries: HistoryEntry[] }) {
             </div>
             <div className="flex-1 min-w-0">
               <p className="text-sm text-gray-700 dark:text-gray-300">{entry.msg}</p>
-              <p className="text-[11px] text-gray-400 mt-0.5">{timeAgo(entry.ts)}</p>
+              <p className="text-[11px] text-gray-400 mt-0.5">
+                {timeAgo(entry.ts)}
+                {entry.by !== undefined && (
+                  <span title={entry.by_account ? 'Signed-in account' : undefined}>
+                    {' · by '}{entry.by ?? 'someone who hasn\u2019t said who they are'}{entry.by_account ? ' ✓' : ''}
+                  </span>
+                )}
+              </p>
             </div>
           </div>
         ))}
@@ -101,7 +109,7 @@ export default function SummaryScreen() {
   const history = useSplitStore(s => s.history)
   const splitId = useSplitStore(s => s.splitId)
   const images = useSplitStore(s => s.images)
-  const { reset, setLoading, setApproval, setPaid, addHistory, setScreen } = useSplitStore()
+  const { reset, setLoading, setApproval, setPaid, addHistory, setScreen, setPayer } = useSplitStore()
   const [shareUrl, setShareUrl] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   const [lightbox, setLightbox] = useState(false)
@@ -316,10 +324,29 @@ export default function SummaryScreen() {
         </div>
       )}
 
-      {soloPayer && (
-        <div className="rounded-2xl bg-white dark:bg-gray-800 shadow-sm px-4 py-3 flex items-center text-sm">
-          <span className="w-2.5 h-2.5 rounded-full mr-2 shrink-0" style={{ backgroundColor: soloPayer.color }} />
-          <span className="flex-1"><span className="font-semibold">{soloPayer.name}</span> paid — settle up with them</span>
+      {!severalPayers && people.length > 0 && (
+        <div className="rounded-2xl bg-white dark:bg-gray-800 shadow-sm px-4 py-3">
+          {soloPayer ? (
+            <div className="flex items-center text-sm">
+              <span className="w-2.5 h-2.5 rounded-full mr-2 shrink-0" style={{ backgroundColor: soloPayer.color }} />
+              <span className="flex-1"><span className="font-semibold">{soloPayer.name}</span> paid — settle up with them</span>
+              <button onClick={() => setPayer(null)} className="text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-300">Change</button>
+            </div>
+          ) : (
+            <>
+              <p className="text-sm font-semibold">Who paid?</p>
+              <p className="text-[11px] text-gray-400 mb-2">So everyone knows who to pay back (and it shows in History as owed).</p>
+              <div className="flex flex-wrap gap-1.5">
+                {people.map(p => (
+                  <button key={p.id} onClick={() => { setPayer(p.id); addHistory(`${p.name} set as the one who paid`) }}
+                    className="px-3 py-1 rounded-full text-xs font-semibold text-white active:scale-[.97] transition-all"
+                    style={{ backgroundColor: p.color }}>
+                    {p.name}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       )}
 
@@ -351,7 +378,7 @@ export default function SummaryScreen() {
               className="px-4 py-3 flex items-center justify-between"
               style={{ backgroundColor: person.color + '22' }}
             >
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="w-3 h-3 rounded-full" style={{ backgroundColor: person.color }} />
                 <span className="font-semibold">{person.name}</span>
                 {isApproved && (
@@ -364,6 +391,7 @@ export default function SummaryScreen() {
                     ✓ Paid
                   </span>
                 )}
+                <ClaimControls personId={person.id} />
               </div>
               <span className="text-lg font-bold text-right leading-tight">
                 {money(total)}

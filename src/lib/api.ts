@@ -1,6 +1,6 @@
 import type { ReceiptImage } from '../store/useSplitStore'
 import type { Receipt } from '../types'
-import { postReceiptsApi } from './supabase'
+import { postReceiptsApi } from './receiptsApi'
 
 export async function scanReceipt(images: ReceiptImage[]): Promise<Receipt & { title_en?: string }> {
   const res = await postReceiptsApi('receipt-scan', '/receipt/scan', {
