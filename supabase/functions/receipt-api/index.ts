@@ -13,6 +13,8 @@
 //   profile      { display_name?, username?, discoverable? }  read or update your account profile
 //   find_user    { username }            exact @username lookup (only people who chose to be findable)
 //   friends      { }                     accounts you've been on a split with (for suggestions)
+//   forget_account { }                  before deleting the account: give its splits back to this
+//                                        browser and remove its name, @username and links
 import { cors, fail, json } from '../_shared/http.ts'
 import { identify, type Who } from '../_shared/identity.ts'
 import { db, IMAGE_BUCKET, rememberSplit, UUID } from '../_shared/db.ts'
@@ -205,6 +207,26 @@ const actions: Record<string, (who: Who, args: Args) => Promise<unknown>> = {
     await db.from('receipt_splits').update({ created_by: user }).eq('created_by', device)
     await ensureAccount(who)
     return { linked: true, splits: (access ?? []).length }
+  },
+
+  async forget_account(who) {
+    need(who.userId && who.device, 401, 'Sign in first')
+    const user = `u:${who.userId}`, device = who.device!
+    // The reverse of link_account: this browser keeps the splits, the account goes.
+    const { data: dev } = await db.from('split_claims').select('split_id').eq('owner', device)
+    const devSplits = new Set((dev ?? []).map(c => c.split_id))
+    const { data: acc } = await db.from('split_claims').select('split_id, person_id').eq('owner', user)
+    for (const c of acc ?? []) {
+      const q = db.from('split_claims')
+      if (devSplits.has(c.split_id)) await q.delete().eq('split_id', c.split_id).eq('person_id', c.person_id)
+      else await q.update({ owner: device }).eq('split_id', c.split_id).eq('person_id', c.person_id)
+    }
+    const { data: access } = await db.from('split_access').select('split_id, role').eq('owner', user)
+    for (const a of access ?? []) await rememberSplit(device, a.split_id, a.role)
+    await db.from('split_access').delete().eq('owner', user)
+    await db.from('receipt_splits').update({ created_by: device }).eq('created_by', user)
+    await db.from('accounts').delete().eq('user_id', who.userId)
+    return { forgotten: true, splits: (access ?? []).length }
   },
 
   async profile(who, args) {

@@ -3,7 +3,7 @@ import QRCode from 'qrcode'
 import { useSplitStore } from '../store/useSplitStore'
 import {
   useAuth, signIn, signUp, resetPassword, setNewPassword, signInWith,
-  signInWithPasskey, addPasskey, signOut,
+  signInWithPasskey, addPasskey, signOut, deleteAccount,
 } from '../lib/auth'
 import { callApi, type Profile } from '../lib/receiptsApi'
 import { deviceLinkUrl } from '../lib/identity'
@@ -189,8 +189,67 @@ function SignedIn() {
         </Card>
       )}
 
+      <ChangePassword />
       <button className={secondary} onClick={() => void signOut()}>Sign out</button>
+      <DeleteAccount />
     </>
+  )
+}
+
+function ChangePassword() {
+  const [password, setPassword] = useState('')
+  const [again, setAgain] = useState('')
+  const { busy, run, note } = useAction()
+  return (
+    <Card title="Change password" note="Signed in with Google, Microsoft or a passkey? This adds a password as another way in.">
+      <form className="flex flex-col gap-2" onSubmit={e => {
+        e.preventDefault()
+        void run(async () => {
+          if (password !== again) throw new Error("The two passwords don't match.")
+          await setNewPassword(password)
+          setPassword(''); setAgain('')
+          return 'Password changed.'
+        })
+      }}>
+        <input className={input} type="password" required minLength={8} placeholder="New password (8+ characters)"
+          value={password} onChange={e => setPassword(e.target.value)} autoComplete="new-password" />
+        <input className={input} type="password" required minLength={8} placeholder="Type it again"
+          value={again} onChange={e => setAgain(e.target.value)} autoComplete="new-password" />
+        <button className={primary} disabled={busy}>Change password</button>
+        {note}
+      </form>
+    </Card>
+  )
+}
+
+function DeleteAccount() {
+  const [sure, setSure] = useState(false)
+  const { busy, run, note } = useAction()
+  const danger = 'w-full rounded-xl font-semibold py-2.5 text-sm active:scale-[.98] transition-all disabled:opacity-50'
+  return (
+    <section className="rounded-2xl border border-red-200 dark:border-red-900/60 px-4 py-4 flex flex-col gap-3">
+      <div>
+        <h2 className="font-semibold text-red-700 dark:text-red-400">Delete account</h2>
+        <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+          Removes your Wabble account, name and @username. Your splits stay on this browser and stay shared with your
+          friends; they just won't be linked to you. This is also your WabWay login, so it can't be undone.
+        </p>
+      </div>
+      {!sure ? (
+        <button className={`${danger} border border-red-300 dark:border-red-800 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40`}
+          onClick={() => setSure(true)}>Delete my account…</button>
+      ) : (
+        <div className="grid grid-cols-2 gap-2">
+          <button className={secondary} disabled={busy} onClick={() => setSure(false)}>Cancel</button>
+          <button className={`${danger} bg-red-600 hover:bg-red-700 text-white`} disabled={busy}
+            onClick={() => run(async () => {
+              await deleteAccount(() => callApi('forget_account'))
+              return 'Account deleted.'
+            })}>{busy ? 'Deleting…' : 'Yes, delete it'}</button>
+        </div>
+      )}
+      {note}
+    </section>
   )
 }
 

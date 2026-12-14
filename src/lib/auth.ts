@@ -109,3 +109,26 @@ export const signInWithPasskey = async () => check(await wabble.auth.signInWithP
 export const addPasskey = async () => check(await wabble.auth.registerPasskey())
 
 export const signOut = async () => { await wabble.auth.signOut() }
+
+/** delete-account lives in WabWay's project, next to the accounts
+ *  (supabase/wabble/delete-account). `check` asks without deleting. */
+async function callDeleteAccount(body: { check?: boolean }) {
+  const token = (await wabble.auth.getSession()).data.session?.access_token
+  if (!token) throw new Error('Sign in again, then try once more.')
+  const res = await fetch(`${WABBLE_URL}/functions/v1/delete-account`, {
+    method: 'POST',
+    headers: { apikey: WABBLE_KEY, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || data.message || 'Could not delete the account. Try again.')
+}
+
+/** Deletes the signed-in account. `beforeDelete` runs once the server has said
+ *  yes, while the account can still sign requests (to tidy up Receipts data). */
+export async function deleteAccount(beforeDelete: () => Promise<unknown>) {
+  await callDeleteAccount({ check: true })
+  await beforeDelete()
+  await callDeleteAccount({})
+  await wabble.auth.signOut({ scope: 'local' })
+}
