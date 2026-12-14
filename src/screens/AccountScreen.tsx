@@ -7,6 +7,7 @@ import {
 } from '../lib/auth'
 import { callApi, type Profile } from '../lib/receiptsApi'
 import { deviceLinkUrl } from '../lib/identity'
+import { useTheme, setTheme, type ThemeMode } from '../lib/theme'
 
 const input = 'w-full rounded-xl border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-900 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-emerald-500'
 const primary = 'w-full rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-semibold py-2.5 text-sm active:scale-[.98] transition-all disabled:opacity-50'
@@ -54,6 +55,7 @@ export default function AccountScreen() {
           className="text-sm text-emerald-500 font-semibold hover:text-emerald-600 transition-colors">← Back</button>
       </div>
       {!ready ? null : recovering ? <NewPassword /> : session ? <SignedIn /> : <SignedOut />}
+      <Appearance />
       <LinkDevice />
     </div>
   )
@@ -210,6 +212,32 @@ function LinkDevice() {
           }}>{copied ? 'Copied' : 'Copy link instead'}</button>
         </div>
       )}
+    </Card>
+  )
+}
+
+const THEMES: { mode: ThemeMode; label: string }[] = [
+  { mode: 'light', label: 'Light' },
+  { mode: 'dark', label: 'Dark' },
+  { mode: 'auto', label: 'Auto' },
+]
+
+/** Light / Dark / Auto, saved on this device (lib/theme.ts). */
+function Appearance() {
+  const mode = useTheme(s => s.mode)
+  return (
+    <Card title="Appearance" note="Auto matches your phone or computer. Saved on this device.">
+      <div role="radiogroup" aria-label="Appearance" className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-gray-100 dark:bg-gray-900">
+        {THEMES.map(t => (
+          <button key={t.mode} role="radio" aria-checked={mode === t.mode} onClick={() => setTheme(t.mode)}
+            className={`min-h-[40px] rounded-lg text-sm font-semibold transition-colors ${
+              mode === t.mode
+                ? 'bg-white dark:bg-gray-700 text-gray-900 dark:text-white shadow-sm'
+                : 'text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200'}`}>
+            {t.label}
+          </button>
+        ))}
+      </div>
     </Card>
   )
 }

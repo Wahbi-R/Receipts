@@ -3,7 +3,22 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#ffffff" />
     <title>Split — Receipt Splitter</title>
+    <script>
+      // Pick light/dark before anything paints (no flash of the wrong theme).
+      // Kept in step with src/lib/theme.ts.
+      (function () {
+        var mode = 'auto'
+        try { mode = localStorage.getItem('receipts_theme') || 'auto' } catch (e) {}
+        var dark = mode === 'dark' || (mode !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+        var root = document.documentElement
+        root.classList.toggle('dark', dark)
+        root.style.colorScheme = dark ? 'dark' : 'light'
+        document.querySelector('meta[name="theme-color"]').setAttribute('content', dark ? '#1f2937' : '#ffffff')
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>

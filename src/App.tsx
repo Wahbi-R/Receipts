@@ -3,6 +3,7 @@ import { useSplitStore } from './store/useSplitStore'
 import { checkUrlForSplit, subscribeToSplit, loadHistory } from './lib/supabase'
 import { startAutosave } from './lib/autosave'
 import { initAuth, whenSignedIn, useAuth } from './lib/auth'
+import { initTheme } from './lib/theme'
 import { callApi } from './lib/receiptsApi'
 import Toast from './components/Toast'
 import Header from './components/Header'
@@ -24,6 +25,7 @@ export default function App() {
   useEffect(() => {
     // After signing in, this browser's History and "This is me" move to the account.
     whenSignedIn(() => callApi('link_account').then(() => {}, err => console.warn('link_account', err)))
+    initTheme()
     void initAuth()
     void importLocalHistory()
     checkUrlForSplit()
