@@ -160,6 +160,8 @@ export default function UploadScreen() {
       >
         Enter manually
       </button>
+
+      <a href="/privacy/" className="self-center text-xs text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300">Privacy</a>
     </div>
   )
 }
