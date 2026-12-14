@@ -3,7 +3,8 @@ import QRCode from 'qrcode'
 import { useSplitStore } from '../store/useSplitStore'
 import {
   useAuth, signIn, signUp, resetPassword, setNewPassword, signInWith,
-  signInWithPasskey, addPasskey, signOut, deleteAccount,
+  signInWithPasskey, addPasskey, signOut, deleteAccount, listPasskeys, removePasskey, changeEmail,
+  type Passkey,
 } from '../lib/auth'
 import { callApi, type Profile } from '../lib/receiptsApi'
 import { deviceLinkUrl } from '../lib/identity'
@@ -139,7 +140,6 @@ function SignedIn() {
   const [name, setName] = useState('')
   const [username, setUsername] = useState('')
   const { busy, run, note } = useAction()
-  const passkey = useAction()
 
   useEffect(() => {
     callApi<Profile>('profile').then(p => {
@@ -181,18 +181,83 @@ function SignedIn() {
         </form>
       </Card>
 
-      {passkeys && (
-        <Card title="Passkeys" note="Sign in with your fingerprint, face or phone instead of a password.">
-          <button className={secondary} disabled={passkey.busy}
-            onClick={() => passkey.run(async () => { await addPasskey(); return 'Passkey added' })}>🔑 Add a passkey</button>
-          {passkey.note}
-        </Card>
-      )}
+      {passkeys && <Passkeys />}
 
+      <ChangeEmail current={user.email ?? ''} />
       <ChangePassword />
       <button className={secondary} onClick={() => void signOut()}>Sign out</button>
       <DeleteAccount />
     </>
+  )
+}
+
+const shortDate = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+
+function Passkeys() {
+  const [keys, setKeys] = useState<Passkey[] | null>(null)
+  const [removing, setRemoving] = useState<string | null>(null)
+  const { busy, run, note } = useAction()
+  const reload = () => listPasskeys().then(setKeys).catch(() => setKeys([]))
+  useEffect(() => { void reload() }, [])
+
+  return (
+    <Card title="Passkeys" note="Sign in with your fingerprint, face or phone instead of a password.">
+      {keys && keys.length > 0 && (
+        <ul className="flex flex-col divide-y divide-gray-100 dark:divide-gray-700">
+          {keys.map((k, i) => (
+            <li key={k.id} className="flex items-center gap-3 py-2">
+              <span aria-hidden="true">🔑</span>
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-medium truncate">{k.friendly_name || `Passkey ${i + 1}`}</p>
+                <p className="text-xs text-gray-500 dark:text-gray-400">
+                  Added {shortDate(k.created_at)}{k.last_used_at ? ` · last used ${shortDate(k.last_used_at)}` : ''}
+                </p>
+              </div>
+              {removing === k.id ? (
+                <span className="flex gap-1">
+                  <button className="text-xs font-semibold px-2 py-1.5 rounded-lg text-gray-500" disabled={busy}
+                    onClick={() => setRemoving(null)}>Keep</button>
+                  <button className="text-xs font-semibold px-2 py-1.5 rounded-lg bg-red-600 text-white disabled:opacity-50" disabled={busy}
+                    onClick={() => run(async () => {
+                      await removePasskey(k.id); setRemoving(null); await reload()
+                      return 'Passkey removed. Also delete it from your phone or password manager if you like.'
+                    })}>Remove</button>
+                </span>
+              ) : (
+                <button className="text-xs font-semibold px-2 py-1.5 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
+                  aria-label={`Remove ${k.friendly_name || `passkey ${i + 1}`}`} onClick={() => setRemoving(k.id)}>Remove</button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <button className={secondary} disabled={busy}
+        onClick={() => run(async () => { await addPasskey(); await reload(); return 'Passkey added' })}>🔑 Add a passkey</button>
+      {note}
+    </Card>
+  )
+}
+
+function ChangeEmail({ current }: { current: string }) {
+  const [email, setEmail] = useState('')
+  const { busy, run, note } = useAction()
+  return (
+    <Card title="Change email" note={`Now: ${current}`}>
+      <form className="flex flex-col gap-2" onSubmit={e => {
+        e.preventDefault()
+        void run(async () => {
+          if (email.trim().toLowerCase() === current.toLowerCase()) throw new Error("That's already your email.")
+          await changeEmail(email)
+          const sent = email.trim(); setEmail('')
+          return `Check ${sent} for a link to confirm. If your current email gets one too, open both. Until then you keep signing in with ${current}.`
+        })
+      }}>
+        <input className={input} type="email" required placeholder="New email" value={email}
+          onChange={e => setEmail(e.target.value)} autoComplete="email" />
+        <button className={primary} disabled={busy}>Change email</button>
+        {note}
+      </form>
+    </Card>
   )
 }
 

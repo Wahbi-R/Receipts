@@ -108,6 +108,14 @@ export const signInWithPasskey = async () => check(await wabble.auth.signInWithP
 
 export const addPasskey = async () => check(await wabble.auth.registerPasskey())
 
+export interface Passkey { id: string; friendly_name?: string; created_at: string; last_used_at?: string }
+export const listPasskeys = async (): Promise<Passkey[]> => check(await wabble.auth.passkey.list()).data ?? []
+export const removePasskey = async (passkeyId: string) => { check(await wabble.auth.passkey.delete({ passkeyId })) }
+
+/** Sends a confirmation link to the new address; the change happens when it's opened. */
+export const changeEmail = async (email: string) =>
+  check(await wabble.auth.updateUser({ email: email.trim() }, { emailRedirectTo: back() }))
+
 export const signOut = async () => { await wabble.auth.signOut() }
 
 /** delete-account lives in WabWay's project, next to the accounts
