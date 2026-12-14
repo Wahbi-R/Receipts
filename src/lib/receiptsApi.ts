@@ -1,5 +1,5 @@
 // Calls to the Receipts Edge Functions (supabase/functions/*), with who's asking:
-// this browser's device token, and the wabble.ca account token when signed in.
+// this browser's device token, and the Wabble account token when signed in.
 import { SUPABASE_URL, SUPABASE_KEY } from './supabase'
 import { deviceToken } from './identity'
 import { accountToken } from './auth'

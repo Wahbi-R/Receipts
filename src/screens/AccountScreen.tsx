@@ -81,7 +81,7 @@ function SignedOut() {
   }
 
   return (
-    <Card title={mode === 'up' ? 'Create a wabble.ca account' : mode === 'forgot' ? 'Reset your password' : 'Sign in with your wabble.ca account'}
+    <Card title={mode === 'up' ? 'Create a Wabble account' : mode === 'forgot' ? 'Reset your password' : 'Sign in with your Wabble account'}
       note="Optional. Keeps your splits and who owes you across devices. Any email works.">
       <form onSubmit={submit} className="flex flex-col gap-2">
         {mode === 'up' && <input className={input} placeholder="Your name (what friends call you)" value={name}

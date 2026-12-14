@@ -44,7 +44,7 @@ export default function ClaimControls({ personId }: { personId: number }) {
     return (
       <span className="flex items-center gap-1.5">
         <span className={`${pill} text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-700`}
-          title={claim.account ? 'Linked to a wabble.ca account' : 'Claimed on their device'}>
+          title={claim.account ? 'Linked to a Wabble account' : 'Claimed on their device'}>
           ✓ {claim.account_name ?? 'Claimed'}
         </span>
         {isCreator && (

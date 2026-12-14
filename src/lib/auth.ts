@@ -1,4 +1,4 @@
-// Optional sign-in with a wabble.ca account. Accounts live in WabWay's Supabase
+// Optional sign-in with a Wabble account. Accounts live in WabWay's Supabase
 // project (one login for WabWay and Receipts); receipts data stays in the
 // Receipts project, whose functions check the account's token (x-wabble-token).
 // Keep every auth call in this file, so a different provider only touches here.
