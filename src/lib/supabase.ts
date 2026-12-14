@@ -120,6 +120,35 @@ export async function checkUrlForSplit() {
 
 const WABWAY_URL = 'https://audio.wabble.ca'
 
+/** Statuses meaning the Edge Function itself isn't usable (missing, not set up,
+ *  out of time) rather than a real answer, so the phone server is tried instead. */
+const FALLBACK_STATUSES = new Set([401, 403, 404, 503, 504, 546])
+
+/**
+ * POST to a Receipts Edge Function (supabase/functions/<fn>), falling back to
+ * the same endpoint on wabway-server (on the phone) if the function can't be
+ * reached. Either way the response is the same shape; errors are { detail }.
+ */
+export async function postReceiptsApi(fn: string, serverPath: string, body: unknown): Promise<Response> {
+  const payload = JSON.stringify(body)
+  try {
+    const res = await fetch(`${SUPABASE_URL}/functions/v1/${fn}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` },
+      body: payload,
+    })
+    if (!FALLBACK_STATUSES.has(res.status)) return res
+    console.warn(`${fn} returned ${res.status}; trying ${serverPath} on the server`)
+  } catch (err) {
+    console.warn(`${fn} unreachable; trying ${serverPath} on the server`, err)
+  }
+  return fetch(`${WABWAY_URL}${serverPath}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: payload,
+  })
+}
+
 export async function saveSplit(
   receipt?: Receipt,
   people?: Person[],
@@ -143,13 +172,9 @@ export async function saveSplit(
 
   const sent = syncSnapshot({ receipt: r, people: p, assignments: a, approvals: rawApprovals, paid: rawPaid, history })
   store.setSaveState('saving')
-  const res = await fetch(`${WABWAY_URL}/receipt/save`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      receipt: r, people: p, assignments: rawAssignments,
-      approvals: approvalsOut, paid: paidOut, history, split_id: id,
-    }),
+  const res = await postReceiptsApi('receipt-save', '/receipt/save', {
+    receipt: r, people: p, assignments: rawAssignments,
+    approvals: approvalsOut, paid: paidOut, history, split_id: id,
   }).catch(err => { store.setSaveState('error'); throw err })
 
   if (!res.ok) {
