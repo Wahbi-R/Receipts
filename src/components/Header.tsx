@@ -35,7 +35,7 @@ export default function Header() {
               ←
             </button>
           )}
-          <span className="font-bold text-lg tracking-tight">🧾 Split</span>
+          <span className="font-bold text-lg tracking-tight">🧾 Receipts</span>
         </div>
         <div className="flex items-center gap-2">
         <SaveStatus />
