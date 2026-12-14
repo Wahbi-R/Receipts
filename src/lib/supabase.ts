@@ -41,8 +41,11 @@ async function uploadImage(splitId: string, index: number, img: ReceiptImage): P
   const bytes = Uint8Array.from(atob(img.base64), c => c.charCodeAt(0))
   const blob = new Blob([bytes], { type: img.mediaType })
   for (let attempt = 1; attempt <= UPLOAD_ATTEMPTS; attempt++) {
-    const { error } = await supabase.storage.from(IMAGE_BUCKET).upload(path, blob, { upsert: true })
-    if (!error) return true
+    // No upsert: overwriting needs read access to the bucket, which the public
+    // key no longer has. Photos only get new numbers, so "already there" means
+    // an earlier attempt worked.
+    const { error } = await supabase.storage.from(IMAGE_BUCKET).upload(path, blob)
+    if (!error || /exists|duplicate/i.test(error.message)) return true
     console.warn(`Image ${index} upload failed (attempt ${attempt}):`, error.message)
     if (attempt < UPLOAD_ATTEMPTS) await new Promise(r => setTimeout(r, 1000 * attempt))
   }
