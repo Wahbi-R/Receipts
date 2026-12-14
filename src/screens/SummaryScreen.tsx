@@ -155,6 +155,8 @@ export default function SummaryScreen() {
     .map(([pid, amount]) => ({ person: people.find(p => p.id === Number(pid)), amount: Number(amount) }))
     .filter((p): p is { person: NonNullable<typeof p.person>; amount: number } => !!p.person && p.amount > 0)
   const severalPayers = payers.length >= 2
+  // One payer (e.g. a split made by an AI assistant): everyone pays them back.
+  const soloPayer = payers.length === 1 ? payers[0].person : null
   const gave = (personId: number) => payers.find(p => p.person.id === personId)?.amount ?? 0
   const extrasRate = itemsSubtotal > 0 ? (receipt.tax + receipt.tip - (receipt.discount ?? 0)) / itemsSubtotal : 0
 
@@ -198,7 +200,7 @@ export default function SummaryScreen() {
   }
 
   const handleCopyText = async () => {
-    const lines: string[] = [`🧾 ${receipt.title || 'Receipt Split'}\n`]
+    const lines: string[] = [`🧾 ${receipt.title || 'Receipt Split'}${soloPayer ? ` · paid by ${soloPayer.name}` : ''}\n`]
     totals.forEach(({ person, items, total }) => {
       lines.push(`${person.name}: ${money(total)}${alt(total) ? ` (${alt(total)})` : ''}`)
       if (severalPayers && gave(person.id) > 0) {
@@ -311,6 +313,13 @@ export default function SummaryScreen() {
           >
             ✕
           </button>
+        </div>
+      )}
+
+      {soloPayer && (
+        <div className="rounded-2xl bg-white dark:bg-gray-800 shadow-sm px-4 py-3 flex items-center text-sm">
+          <span className="w-2.5 h-2.5 rounded-full mr-2 shrink-0" style={{ backgroundColor: soloPayer.color }} />
+          <span className="flex-1"><span className="font-semibold">{soloPayer.name}</span> paid — settle up with them</span>
         </div>
       )}
 
