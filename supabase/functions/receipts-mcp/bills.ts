@@ -322,7 +322,7 @@ async function splitBill(ctx: Ctx, args: Args) {
     receipt,
     people: people.names.map((n, i) => ({ id: i, name: n, color: PERSON_COLORS[i % 16] })),
     assignments, approvals: {}, paid,
-    history: [{ ts: now, msg: 'Split created via an AI assistant', by: people.me !== null ? people.names[people.me] : null, by_account: true }],
+    history: [{ ts: now, msg: 'Split created through the API', by: people.me !== null ? people.names[people.me] : null, by_account: true }],
     created_by: ctx.owner, updated_at: now,
   }).select('id').single()
   if (error) throw new Error(error.message)
@@ -521,7 +521,7 @@ async function updateBill(ctx: Ctx, args: Args) {
   if (args.paid_by) {
     const pid = who(args.paid_by, 'paid_by')
     receipt.payers = { [pid]: receipt.total }
-    log.push(`${people.get(+pid)} set as the one who paid`)
+    log.push(`${people.get(+pid)} set as the one who paid the restaurant`)
   }
   if (args.title) {
     receipt.title = text(args, 'title', 200)
@@ -554,7 +554,7 @@ async function updateBill(ctx: Ctx, args: Args) {
   if (!log.length) throw new ToolError('Nothing to change: pass mark_paid, mark_unpaid, paid_by, title, items or a photo.')
 
   const now = new Date().toISOString()
-  const history = [...(split.history ?? []), ...log.map(m => ({ ts: now, msg: `${m} (via an AI assistant)`, by: actor, by_account: true }))]
+  const history = [...(split.history ?? []), ...log.map(m => ({ ts: now, msg: `${m} (through the API)`, by: actor, by_account: true }))]
   const { error } = await db.from('receipt_splits').update({ receipt, paid, assignments, history, updated_at: now }).eq('id', split.id)
   if (error) throw new Error(error.message)
   return {
@@ -646,7 +646,7 @@ export const TOOLS: Record<string, Tool> = {
     fn: updateBill, write: true, spec: {
       description:
         "Change one of the user's bills (find it with get_bills): mark people paid or not paid, set who paid, rename it, change who " +
-        'had an item, or add a receipt photo (one per call; call again for each extra photo, e.g. a second page or the tip slip). Everyone with the link sees the change, logged as made by the user via an AI assistant. ' +
+        'had an item, or add a receipt photo (one per call; call again for each extra photo, e.g. a second page or the tip slip). Everyone with the link sees the change, logged in the bill history as made by the user through the API. ' +
         'Names are as listed on the bill; "me" is whoever the user is on it.',
       inputSchema: {
         type: 'object', required: ['bill'], properties: {

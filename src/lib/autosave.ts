@@ -1,7 +1,14 @@
-import { useSplitStore, isDirty } from '../store/useSplitStore'
+import { useSplitStore, isDirty, syncSnapshot } from '../store/useSplitStore'
+import type { SyncSnapshot } from '../store/useSplitStore'
 import { saveSplit } from './supabase'
+import { describeChanges } from './changeLog'
 
 const DEBOUNCE_MS = 1000
+/** Edits that go in History wait a little longer, so a few quick taps become one line. */
+const LOGGED_DEBOUNCE_MS = 4000
+
+/** What History already covers when a save failed, so a retry doesn't log it twice. */
+let loggedUpTo: SyncSnapshot | null = null
 
 let timer: ReturnType<typeof setTimeout> | null = null
 let inFlight = false
@@ -13,7 +20,13 @@ export async function flushSave(): Promise<void> {
   if (inFlight || !state.splitId || !isDirty(state)) return
   inFlight = true
   try {
+    const lines = describeChanges(loggedUpTo ?? state._synced, state)
+    if (lines.length) {
+      lines.forEach(line => state.addHistory(line))
+      loggedUpTo = syncSnapshot(useSplitStore.getState())
+    }
     await saveSplit()
+    loggedUpTo = null
   } catch (err) {
     console.warn('Autosave failed:', err)
   } finally {
@@ -26,7 +39,9 @@ export async function flushSave(): Promise<void> {
 
 function scheduleSave() {
   if (timer) clearTimeout(timer)
-  timer = setTimeout(flushSave, DEBOUNCE_MS)
+  const state = useSplitStore.getState()
+  const logged = describeChanges(loggedUpTo ?? state._synced, state).length > 0
+  timer = setTimeout(flushSave, logged ? LOGGED_DEBOUNCE_MS : DEBOUNCE_MS)
 }
 
 /**

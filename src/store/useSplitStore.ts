@@ -31,7 +31,7 @@ function splitEqually(quantity: number, pids: number[]): Record<number, number> 
  * last person (1 item / 7 people -> six at 0.14, one at 0.16), overcharging them.
  * Detect that exact pattern in saved splits and replace it with an equal split.
  */
-function fixLegacyEqualSplit(quantity: number, weights: Record<number, number>): Record<number, number> {
+export function fixLegacyEqualSplit(quantity: number, weights: Record<number, number>): Record<number, number> {
   const pids = Object.keys(weights).map(Number)
   const n = pids.length
   if (n < 2) return weights
