@@ -15,6 +15,9 @@ import AssignScreen from './screens/AssignScreen'
 import SummaryScreen from './screens/SummaryScreen'
 import HistoryScreen from './screens/HistoryScreen'
 import AccountScreen from './screens/AccountScreen'
+import ConnectScreen from './screens/ConnectScreen'
+
+const CONNECT_PAGE = window.location.pathname.startsWith('/connect')
 
 export default function App() {
   const screen = useSplitStore(s => s.screen)
@@ -28,7 +31,7 @@ export default function App() {
     initTheme()
     void initAuth()
     void importLocalHistory()
-    checkUrlForSplit()
+    if (!CONNECT_PAGE) checkUrlForSplit()
   }, [])
   useEffect(() => { if (recovering) useSplitStore.getState().setScreen('account') }, [recovering])
   useEffect(() => startAutosave(), [])
@@ -40,6 +43,7 @@ export default function App() {
       <Toast />
       <Header />
       <main className="max-w-md mx-auto px-4 py-5">
+        {CONNECT_PAGE ? <ConnectScreen /> : <>
         {screen === 'upload'  && <UploadScreen />}
         {screen === 'items'   && <ItemsScreen />}
         {screen === 'people'  && <PeopleScreen />}
@@ -47,6 +51,7 @@ export default function App() {
         {screen === 'summary' && <SummaryScreen />}
         {screen === 'history' && <HistoryScreen />}
         {screen === 'account' && <AccountScreen />}
+        </>}
       </main>
     </div>
   )

@@ -15,6 +15,8 @@
 //   friends      { }                     accounts you've been on a split with (for suggestions)
 //   forget_account { }                  before deleting the account: give its splits back to this
 //                                        browser and remove its name, @username and links
+//   connectors { }                      AI assistants connected to this account (receipts-mcp)
+//   revoke_connector { id }             disconnect one
 import { cors, fail, json } from '../_shared/http.ts'
 import { identify, type Who } from '../_shared/identity.ts'
 import { db, IMAGE_BUCKET, rememberSplit, UUID } from '../_shared/db.ts'
@@ -225,8 +227,26 @@ const actions: Record<string, (who: Who, args: Args) => Promise<unknown>> = {
     for (const a of access ?? []) await rememberSplit(device, a.split_id, a.role)
     await db.from('split_access').delete().eq('owner', user)
     await db.from('receipt_splits').update({ created_by: device }).eq('created_by', user)
+    await db.from('connector_tokens').delete().eq('owner', user)
     await db.from('accounts').delete().eq('user_id', who.userId)
     return { forgotten: true, splits: (access ?? []).length }
+  },
+
+  async connectors(who) {
+    need(who.userId, 401, 'Sign in first')
+    const { data } = await db.from('connector_tokens')
+      .select('id, client_name, can_write, created_at, last_used_at')
+      .eq('owner', `u:${who.userId}`).is('revoked_at', null).order('created_at', { ascending: false })
+    return { connectors: data ?? [] }
+  },
+
+  async revoke_connector(who, args) {
+    need(who.userId, 401, 'Sign in first')
+    const id = String(args.id ?? '')
+    need(UUID.test(id), 422, 'id is not valid')
+    await db.from('connector_tokens').update({ revoked_at: new Date().toISOString() })
+      .eq('id', id).eq('owner', `u:${who.userId}`)
+    return { revoked: true }
   },
 
   async profile(who, args) {

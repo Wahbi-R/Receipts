@@ -2,9 +2,31 @@ const SUPABASE_URL = 'https://syocailabsljnapwvaox.supabase.co'
 const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InN5b2NhaWxhYnNsam5hcHd2YW94Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM4NzQ1MzcsImV4cCI6MjA5OTQ1MDUzN30.7AdIdZDPexgCJKMl0ma76kRFZFy0UkQDmlIPFYNDyU8'
 const BUCKET = 'receipt-images'
 
+// The AI connector (supabase/functions/receipts-mcp) answers on this domain, so
+// assistants see receipts.wabble.ca/mcp and its sign-in metadata here.
+const CONNECTOR = `${SUPABASE_URL}/functions/v1/receipts-mcp`
+const CONNECTOR_PATHS = /^\/(mcp|oauth\/(register|token)|\.well-known\/(oauth-protected-resource|oauth-authorization-server|openid-configuration)(\/.*)?)$/
+
+async function proxyConnector(request, url) {
+  const headers = new Headers()
+  for (const name of ['authorization', 'content-type', 'accept', 'mcp-protocol-version', 'mcp-session-id']) {
+    const v = request.headers.get(name)
+    if (v) headers.set(name, v)
+  }
+  const hasBody = !['GET', 'HEAD'].includes(request.method)
+  const res = await fetch(CONNECTOR + url.pathname + url.search, {
+    method: request.method,
+    headers,
+    body: hasBody ? await request.arrayBuffer() : undefined,
+    redirect: 'manual',
+  })
+  return new Response(res.body, { status: res.status, headers: res.headers })
+}
+
 export async function onRequest(context) {
   const { request, next } = context
   const url = new URL(request.url)
+  if (CONNECTOR_PATHS.test(url.pathname)) return proxyConnector(request, url)
   const splitId = url.searchParams.get('s')
 
   // Real browser navigations send Sec-Fetch-Mode: navigate; bots don't
