@@ -355,6 +355,7 @@ async function splitBill(ctx: Ctx, args: Args) {
     out.note += " Some items aren't claimed by anyone yet, so the shares above don't cover the whole bill; people can claim them on the link."
   }
   if (photoNote) out.photo = `The split is saved but the photo didn't upload (${photoNote}).`
+  else if (!photo) out.photo = 'No receipt photo is attached. If the user shared one, add it now with update_bill (photo_base64 or photo_url), one call per photo.'
   return out
 }
 
@@ -574,7 +575,7 @@ const PERSON = { anyOf: [{ type: 'string' }, { type: 'object', properties: { nam
 const NAMED_AMOUNTS = { type: 'array', items: { type: 'object', required: ['name', 'amount'], properties: { name: { type: 'string' }, amount: { type: 'number' } } } }
 const BILL_REF = { type: 'string', description: 'Its link, id, or a unique part of its title' }
 const PHOTO = {
-  photo_base64: { type: 'string', description: 'The receipt photo (JPEG/PNG/WebP), base64.' },
+  photo_base64: { type: 'string', description: 'The receipt photo (JPEG/PNG/WebP/GIF, up to 10 MB), base64. Always pass it when the user shared a photo or screenshot of the receipt. One photo per call; add any others with update_bill.' },
   photo_url: { type: 'string', description: 'Or an https link to the photo.' },
 }
 
@@ -587,7 +588,8 @@ export const TOOLS: Record<string, Tool> = {
         'Split a bill with friends — any meal or night out — and get a receipts.wabble.ca link to send them. On the link each person ' +
         'sees their share, can claim items and mark themselves paid. List everyone in people ("me" is the user). From a photo: read ' +
         'every line into items (name as printed, name_en in English when it isn\'t English), with tax/tip/discount, and mark who had what ' +
-        'with had_by; pass the photo as photo_base64 or photo_url so it shows on the link. Items nobody had can be left without had_by ' +
+        'with had_by. Whenever the user shared a receipt photo or screenshot, always attach it: pass it as photo_base64 or photo_url so it ' +
+        'shows on the link, and if they shared more than one, add each of the others with update_bill right after. Items nobody had can be left without had_by ' +
         'for people to claim on the link. Without items, split_with splits the amount equally (default: everyone) or shares gives exact ' +
         'amounts. One payer: paid_by (default me). Several people paid: payers with what each handed over, and change_to if they got ' +
         'change back. Ask the user rather than guess who had what. Give the user the link.',
@@ -644,7 +646,7 @@ export const TOOLS: Record<string, Tool> = {
     fn: updateBill, write: true, spec: {
       description:
         "Change one of the user's bills (find it with get_bills): mark people paid or not paid, set who paid, rename it, change who " +
-        'had an item, or add a receipt photo. Everyone with the link sees the change, logged as made by the user via an AI assistant. ' +
+        'had an item, or add a receipt photo (one per call; call again for each extra photo, e.g. a second page or the tip slip). Everyone with the link sees the change, logged as made by the user via an AI assistant. ' +
         'Names are as listed on the bill; "me" is whoever the user is on it.',
       inputSchema: {
         type: 'object', required: ['bill'], properties: {
