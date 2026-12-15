@@ -329,16 +329,16 @@ export default function SummaryScreen() {
           {soloPayer ? (
             <div className="flex items-center text-sm">
               <span className="w-2.5 h-2.5 rounded-full mr-2 shrink-0" style={{ backgroundColor: soloPayer.color }} />
-              <span className="flex-1"><span className="font-semibold">{soloPayer.name}</span> paid — settle up with them</span>
-              <button onClick={() => setPayer(null)} className="text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-300">Change</button>
+              <span className="flex-1"><span className="font-semibold">{soloPayer.name}</span> paid the restaurant, so send your share to them</span>
+              <button onClick={() => { setPayer(null); addHistory(`${soloPayer.name} removed as the one who paid the restaurant`) }} className="text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-300">Wrong person?</button>
             </div>
           ) : (
             <>
-              <p className="text-sm font-semibold">Who paid?</p>
-              <p className="text-[11px] text-gray-400 mb-2">So everyone knows who to pay back (and it shows in History as owed).</p>
+              <p className="text-sm font-semibold">Who paid the restaurant?</p>
+              <p className="text-[11px] text-gray-400 mb-2">Pick whoever paid the whole bill at the till, so everyone knows who to send money to. Already sent your share to them? Tap Mark paid on your card below instead.</p>
               <div className="flex flex-wrap gap-1.5">
                 {people.map(p => (
-                  <button key={p.id} onClick={() => { setPayer(p.id); addHistory(`${p.name} set as the one who paid`) }}
+                  <button key={p.id} onClick={() => { setPayer(p.id); addHistory(`${p.name} set as the one who paid the restaurant`) }}
                     className="px-3 py-1 rounded-full text-xs font-semibold text-white active:scale-[.97] transition-all"
                     style={{ backgroundColor: p.color }}>
                     {p.name}
