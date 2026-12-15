@@ -1,8 +1,8 @@
 import { useEffect } from 'react'
 import { useSplitStore } from './store/useSplitStore'
-import { checkUrlForSplit, subscribeToSplit, loadHistory } from './lib/supabase'
+import { checkUrlForSplit, subscribeToSplit, loadHistory, refreshClaims } from './lib/supabase'
 import { startAutosave } from './lib/autosave'
-import { initAuth, whenSignedIn, useAuth } from './lib/auth'
+import { initAuth, authReady, whenSignedIn, useAuth } from './lib/auth'
 import { initTheme } from './lib/theme'
 import { callApi } from './lib/receiptsApi'
 import Toast from './components/Toast'
@@ -27,11 +27,20 @@ export default function App() {
 
   useEffect(() => {
     // After signing in, this browser's History and "This is me" move to the account.
-    whenSignedIn(() => callApi('link_account').then(() => {}, err => console.warn('link_account', err)))
+    whenSignedIn(() => callApi('link_account').then(refreshClaims, err => console.warn('link_account', err)))
     initTheme()
     void initAuth()
     void importLocalHistory()
-    if (!CONNECT_PAGE) checkUrlForSplit()
+    // Wait for the saved sign-in, so the split loads as the account and its
+    // "This is me" shows as yours rather than someone else's.
+    if (!CONNECT_PAGE) void authReady().then(checkUrlForSplit)
+    // Signing out: claims made as the account stop being this browser's.
+    let signedIn = !!useAuth.getState().session
+    return useAuth.subscribe(s => {
+      const now = !!s.session
+      if (signedIn && !now) void refreshClaims()
+      signedIn = now
+    })
   }, [])
   useEffect(() => { if (recovering) useSplitStore.getState().setScreen('account') }, [recovering])
   useEffect(() => startAutosave(), [])

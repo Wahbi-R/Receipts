@@ -37,7 +37,7 @@ function DebtCard({ title, tone, debts }: { title: string; tone: 'in' | 'out'; d
 
 function StatusLine({ status }: { status: SplitStatus }) {
   switch (status.kind) {
-    case 'unclaimed': return <span className="text-violet-500">Tap in and pick "This is me"</span>
+    case 'unclaimed': return <span className="text-violet-500">Open it and pick your name</span>
     case 'no-payer':  return <span className="text-amber-600 dark:text-amber-400">Who paid? not set</span>
     case 'settled':   return <span className="text-emerald-600 dark:text-emerald-400">✓ Settled</span>
     case 'open': {

@@ -100,6 +100,18 @@ export async function fetchSplit(id: string): Promise<SplitResponse> {
   return res
 }
 
+/** Re-read who claimed whom on the open split, e.g. after signing in or out. */
+export async function refreshClaims() {
+  const id = useSplitStore.getState().splitId
+  if (!id) return
+  try {
+    const res = await callApi<SplitResponse>('get', { id })
+    if (useSplitStore.getState().splitId === id) useClaims.getState().set(id, res.claims, res.is_creator)
+  } catch (e) {
+    console.warn('refresh claims', e)
+  }
+}
+
 /** Open a split: the store, its claims, then its photos. */
 export async function openSplit(id: string) {
   const { split, images } = await fetchSplit(id)

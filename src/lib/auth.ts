@@ -48,9 +48,16 @@ const onSignedIn: SignedInHook[] = []
 /** Run after every sign-in (e.g. move this device's History to the account). */
 export function whenSignedIn(fn: SignedInHook) { onSignedIn.push(fn) }
 
+let markReady: () => void = () => {}
+const ready = new Promise<void>(resolve => { markReady = resolve })
+/** Settles once the saved session (if any) is loaded, so calls made at start-up
+ *  go out as the account and not only as this browser. */
+export const authReady = () => ready
+
 export async function initAuth() {
-  const { data } = await wabble.auth.getSession()
+  const { data } = await wabble.auth.getSession().catch(() => ({ data: { session: null } }))
   useAuth.setState({ session: data.session, ready: true })
+  markReady()
   wabble.auth.onAuthStateChange((event, session) => {
     useAuth.setState({ session })
     if (event === 'PASSWORD_RECOVERY') useAuth.setState({ recovering: true })

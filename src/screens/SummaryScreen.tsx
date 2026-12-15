@@ -7,7 +7,7 @@ import type { HistoryEntry } from '../types'
 import { useFlash, FLASH_CLASS } from '../hooks/useFlash'
 import { useMoney, useAltMoney, useCurrencies, formatMoney } from '../lib/money'
 import { useItemNames } from '../lib/names'
-import ClaimControls from '../components/ClaimControls'
+import ClaimControls, { WhoAreYou } from '../components/ClaimControls'
 
 function UnaccountedWarning({ list, extrasRate, onFix }: { list: UnaccountedItem[]; extrasRate: number; onFix: () => void }) {
   const money = useMoney()
@@ -368,6 +368,8 @@ export default function SummaryScreen() {
           <p className="px-4 pb-3 text-[11px] text-gray-400">Each person's share minus what they put in is what they still owe (or get back).</p>
         </div>
       )}
+
+      <WhoAreYou people={people} />
 
       {totals.map(({ person, items, extraShare, total }) => {
         const isApproved = approvals[person.id]
