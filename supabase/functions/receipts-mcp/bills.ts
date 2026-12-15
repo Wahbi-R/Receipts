@@ -348,7 +348,7 @@ async function splitBill(ctx: Ctx, args: Args) {
     link: linkFor(splitId), title, total: bill.total, currency: currency || 'dollars',
     paid_by: several ? Object.fromEntries(Object.entries(putIn).map(([p, v]) => [people.names[+p], round(v, dec)])) : mainPayer,
     people: rows,
-    note: 'Send the link to the group: they can check their share, claim items and mark themselves paid.',
+    note: 'Give the user this link on its own line, in a code block, so they can copy it and send it to the group. On the link they can check their share, claim items and mark themselves paid.',
   }
   if (unclaimed.length) {
     out.unclaimed_items = unclaimed
@@ -592,7 +592,7 @@ export const TOOLS: Record<string, Tool> = {
         'shows on the link, and if they shared more than one, add each of the others with update_bill right after. Items nobody had can be left without had_by ' +
         'for people to claim on the link. Without items, split_with splits the amount equally (default: everyone) or shares gives exact ' +
         'amounts. One payer: paid_by (default me). Several people paid: payers with what each handed over, and change_to if they got ' +
-        'change back. Ask the user rather than guess who had what. Give the user the link.',
+        'change back. Ask the user rather than guess who had what. Always give the user the link on its own line, in a code block, so they can copy it and send it to their friends.',
       inputSchema: {
         type: 'object', required: ['title', 'people'], properties: {
           title: { type: 'string', description: "e.g. 'Dinner at Miku'" },

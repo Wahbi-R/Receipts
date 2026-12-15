@@ -168,7 +168,7 @@ const serverMetadata = () => json({
 // ── MCP (Streamable HTTP, stateless JSON) ────────────────────────────────────
 const INSTRUCTIONS =
   "Wabble Receipts splits bills with friends on receipts.wabble.ca. When the user shares a receipt (photo or totals) and says who " +
-  "had what, use split_bill and give them the link to send their friends. Always attach every receipt photo the user shared: " +
+  "had what, use split_bill, then give them the bill's link on its own line in a code block so they can copy it and send it to their friends. Always attach every receipt photo the user shared: " +
   "the first with split_bill, any others with update_bill, one call per photo. Ask rather than guess who had what. get_bills answers " +
   "'who owes me' and 'what do I owe'; get_bill shows one bill in full; update_bill marks people paid, fixes who had an item or " +
   "adds a photo. Changes show on the link for everyone, logged as made via an AI assistant."
