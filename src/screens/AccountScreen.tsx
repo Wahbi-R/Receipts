@@ -56,7 +56,7 @@ export default function AccountScreen() {
           className="text-sm text-emerald-500 font-semibold hover:text-emerald-600 transition-colors">← Back</button>
       </div>
       {!ready ? null : recovering ? <NewPassword /> : session ? <SignedIn /> : <SignedOut />}
-      {ready && !recovering && session && <AiAssistants />}
+      {ready && !recovering && <AiAssistants signedIn={!!session} />}
       <Appearance />
       <LinkDevice />
       <a href="/privacy/" className="self-center text-xs text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300">Privacy</a>
@@ -352,13 +352,13 @@ const THEMES: { mode: ThemeMode; label: string }[] = [
 const CONNECTOR_URL = 'https://receipts.wabble.ca/mcp'
 interface Connector { id: string; client_name: string; can_write: boolean; created_at: string; last_used_at: string | null }
 
-/** Claude, ChatGPT & co. can split bills for you: add Receipts as a connector. Shown only when signed in. */
-function AiAssistants() {
+/** Claude, ChatGPT & co. can split bills for you: add Receipts as a connector. */
+function AiAssistants({ signedIn }: { signedIn: boolean }) {
   const [list, setList] = useState<Connector[] | null>(null)
   const [copied, setCopied] = useState(false)
   const { busy, run, note } = useAction()
   const reload = () => callApi<{ connectors: Connector[] }>('connectors').then(r => setList(r.connectors)).catch(() => setList([]))
-  useEffect(() => { void reload() }, [])
+  useEffect(() => { if (signedIn) void reload(); else setList(null) }, [signedIn])
 
   const copy = () => navigator.clipboard?.writeText(CONNECTOR_URL).then(() => {
     setCopied(true); setTimeout(() => setCopied(false), 1500)
@@ -376,8 +376,9 @@ function AiAssistants() {
       <ol className="text-xs text-gray-500 dark:text-gray-400 list-decimal pl-4 flex flex-col gap-0.5">
         <li>In Claude: Settings → Connectors → Add custom connector.</li>
         <li>Paste the address above and add it.</li>
-        <li>Press Connect, sign in if asked, and allow it.</li>
+        <li>Press Connect, then sign in here with your Wabble account and allow it.</li>
       </ol>
+      {!signedIn && <p className="text-xs text-gray-400">You'll need a Wabble account (sign in above), so your bills stay yours.</p>}
       {list && list.length > 0 && (
         <ul className="flex flex-col gap-2 pt-1">
           {list.map(c => (
