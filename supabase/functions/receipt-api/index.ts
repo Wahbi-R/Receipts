@@ -405,18 +405,22 @@ async function emailTagged(
     const by = (await actorName(owner, split.id, split.people)) ?? 'A friend'
     const as = split.people.find(p => p.id === personId)?.name ?? null
     const title = r.title?.trim() || 'a receipt'
-    const total = money(r.total, r.currency)
-    // Their share, when items have been assigned yet.
     const items = r.items ?? [], a = split.assignments ?? {}
+    // Some bills (typed in by hand) save total 0; fall back to the items plus extras.
+    const sum = items.reduce((t, i) => t + Number(i.total_price || 0), 0) +
+      Number(r.tax || 0) + Number(r.tip || 0) - Number(r.discount || 0)
+    const total = money(Number(r.total) > 0 ? r.total : sum, r.currency)
+    // Their share, when items have been assigned yet.
     const assigned = items.some(i => Object.keys(a[String(i.id)] ?? {}).length)
     const share = assigned
       ? money(itemShares(items, a, Number(r.tax || 0), Number(r.tip || 0), Number(r.discount || 0),
           split.people.map(p => String(p.id)))[String(personId)], r.currency)
       : null
     // Who to pay back: whoever paid the bill, if one person did and it isn't them.
-    const payers = Object.entries(r.payers ?? {}).filter(([, v]) => Number(v) > 0)
-    const payer = payers.length === 1 && Number(payers[0][0]) !== personId
-      ? split.people.find(p => p.id === Number(payers[0][0]))?.name ?? null : null
+    // (payers can hold 0 for the one payer when the saved total is 0, so go by who's listed.)
+    const payers = Object.keys(r.payers ?? {})
+    const payer = payers.length === 1 && Number(payers[0]) !== personId
+      ? split.people.find(p => p.id === Number(payers[0]))?.name ?? null : null
     const link = `${SITE}/?s=${split.id}`
     const off = `${SITE}/?unsubscribe=${acct.unsubscribe_token}`
     const asText = as && as !== acct.display_name ? ` as ${as}` : ''
