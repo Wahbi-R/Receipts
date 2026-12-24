@@ -401,7 +401,7 @@ async function emailTagged(
     if (!acct?.notify_tagged || !acct.notify_email) return
     const { error: dup } = await db.from('tag_emails').insert({ split_id: split.id, user_id: friendId })
     if (dup) return   // already emailed about this bill
-    const r = split.receipt ?? {}
+    const r: Receipt = split.receipt ?? {}
     const by = (await actorName(owner, split.id, split.people)) ?? 'A friend'
     const as = split.people.find(p => p.id === personId)?.name ?? null
     const title = r.title?.trim() || 'a receipt'
