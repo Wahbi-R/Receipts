@@ -99,7 +99,7 @@ export function SignedOut() {
             <input type="checkbox" className="mt-1 accent-emerald-500" checked={tagEmails}
               onChange={e => setTagEmails(e.target.checked)} />
             <span>Email me when a friend tags me on a new receipt
-              <span className="block text-xs text-gray-400">Optional. You can turn it off any time.</span></span>
+              <span className="block text-xs text-gray-400">Optional. They may land in junk or Promotions, so check there if you don't see them.</span></span>
           </label>
         )}
         <button className={primary} disabled={busy}>
@@ -191,7 +191,7 @@ function SignedIn() {
         </form>
       </Card>
 
-      <Card title="Emails" note={`Sent to ${user.email ?? 'your email'}. Each one has a link to turn them off.`}>
+      <Card title="Emails" note={`Sent to ${user.email ?? 'your email'} from wabbler@wabble.ca. They may land in junk or Promotions: add that address to your contacts to keep them in your inbox.`}>
         <label className="flex items-start gap-2 text-sm py-1">
           <input type="checkbox" className="mt-1 accent-emerald-500" checked={!!profile?.notify_tagged}
             disabled={busy || !profile} onChange={e => void save({ notify_tagged: e.target.checked })} />
