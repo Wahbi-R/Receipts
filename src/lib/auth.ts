@@ -89,11 +89,16 @@ function check<T extends { error: { message: string } | null }>(res: T): T {
 export const signIn = async (email: string, password: string) =>
   check(await wabble.auth.signInWithPassword({ email: email.trim(), password }))
 
-/** Returns true when they have to confirm their email before signing in. */
-export async function signUp(email: string, password: string, displayName: string) {
+/** Returns true when they have to confirm their email before signing in.
+ *  `tagEmails`: "email me when someone tags me on a receipt" — kept on the account
+ *  and turned on in Receipts the first time it signs in (receipt-api link_account). */
+export async function signUp(email: string, password: string, displayName: string, tagEmails = false) {
   const res = check(await wabble.auth.signUp({
     email: email.trim(), password,
-    options: { emailRedirectTo: back(), data: { display_name: displayName.trim() || undefined } },
+    options: {
+      emailRedirectTo: back(),
+      data: { display_name: displayName.trim() || undefined, ...(tagEmails ? { tag_emails: true } : {}) },
+    },
   }))
   return !res.data.session
 }
