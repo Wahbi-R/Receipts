@@ -26,6 +26,7 @@ import { cors, fail, json } from '../_shared/http.ts'
 import { identify, type Who } from '../_shared/identity.ts'
 import { actorName, db, IMAGE_BUCKET, rememberSplit, UUID } from '../_shared/db.ts'
 import { escapeHtml, sendEmail } from '../_shared/email.ts'
+import { itemShares, type ShareItem, type Weights } from '../_shared/shares.ts'
 
 const SITE = 'https://receipts.wabble.ca'
 
@@ -382,10 +383,16 @@ function money(total: unknown, currency?: string): string | null {
   }
 }
 
-/** "Wab tagged you on Dinner": only if they turned it on, and once per bill. Never throws. */
+type Receipt = {
+  title?: string; total?: number; currency?: string; items?: ShareItem[]
+  tax?: number; tip?: number; discount?: number; payers?: Record<string, number>
+}
+
+/** "Wab tagged you on Dinner": only if they turned it on, and once per bill. Never throws.
+ *  Kept plain (short text, a bare link, no buttons) so it reads as a personal note, not marketing. */
 async function emailTagged(
   friendId: string, personId: number,
-  split: { id: string; receipt: { title?: string; total?: number; currency?: string } | null; people: { id: number; name: string }[] },
+  split: { id: string; receipt: Receipt | null; people: { id: number; name: string }[]; assignments?: Record<string, Weights> | null },
   owner: string,
 ) {
   try {
@@ -394,27 +401,38 @@ async function emailTagged(
     if (!acct?.notify_tagged || !acct.notify_email) return
     const { error: dup } = await db.from('tag_emails').insert({ split_id: split.id, user_id: friendId })
     if (dup) return   // already emailed about this bill
+    const r = split.receipt ?? {}
     const by = (await actorName(owner, split.id, split.people)) ?? 'A friend'
     const as = split.people.find(p => p.id === personId)?.name ?? null
-    const title = split.receipt?.title?.trim() || 'a receipt'
-    const total = money(split.receipt?.total, split.receipt?.currency)
+    const title = r.title?.trim() || 'a receipt'
+    const total = money(r.total, r.currency)
+    // Their share, when items have been assigned yet.
+    const items = r.items ?? [], a = split.assignments ?? {}
+    const assigned = items.some(i => Object.keys(a[String(i.id)] ?? {}).length)
+    const share = assigned
+      ? money(itemShares(items, a, Number(r.tax || 0), Number(r.tip || 0), Number(r.discount || 0),
+          split.people.map(p => String(p.id)))[String(personId)], r.currency)
+      : null
+    // Who to pay back: whoever paid the bill, if one person did and it isn't them.
+    const payers = Object.entries(r.payers ?? {}).filter(([, v]) => Number(v) > 0)
+    const payer = payers.length === 1 && Number(payers[0][0]) !== personId
+      ? split.people.find(p => p.id === Number(payers[0][0]))?.name ?? null : null
     const link = `${SITE}/?s=${split.id}`
     const off = `${SITE}/?unsubscribe=${acct.unsubscribe_token}`
-    const what = `${title}${total ? ` (${total})` : ''}`
     const asText = as && as !== acct.display_name ? ` as ${as}` : ''
+    const lines = [
+      `${by} added you${asText} to "${title}" on Wabble Receipts.`,
+      share ? `Your share is ${share}${total ? ` of ${total}` : ''}${payer ? `, paid by ${payer}` : ''}.`
+        : total ? `The bill is ${total}. Open it to pick what you had.` : 'Open it to pick what you had.',
+    ]
     const e = escapeHtml
     const sent = await sendEmail({
       to: acct.notify_email,
-      subject: `${by} tagged you on ${title}`,
-      text: `${by} tagged you${asText} on ${what} on Wabble Receipts.\n\nSee your share and mark yourself paid: ${link}\n\n` +
-        `You get this because you turned on tag emails for your Wabble account. Turn them off: ${off}`,
-      html: `<div style="font-family:system-ui,-apple-system,Segoe UI,sans-serif;font-size:15px;line-height:1.5;color:#111;max-width:480px">
-<p><b>${e(by)}</b> tagged you${e(asText)} on <b>${e(title)}</b>${total ? ` (${e(total)})` : ''} on Wabble Receipts.</p>
-<p><a href="${link}" style="display:inline-block;background:#10b981;color:#fff;text-decoration:none;font-weight:600;padding:10px 18px;border-radius:12px">Open the bill</a></p>
-<p style="color:#555">See your share and mark yourself paid.</p>
-<p style="font-size:12px;color:#888;margin-top:28px">You get this because you turned on tag emails for your Wabble account.
-<a href="${off}" style="color:#888">Turn these emails off</a>, or change it any time in Account on receipts.wabble.ca.</p>
-</div>`,
+      subject: share ? `${title}: your share is ${share}` : `${by} added you to ${title}`,
+      text: `${lines.join('\n')}\n\n${link}\n\n--\nTurn these emails off: ${off}`,
+      html: `<p>${e(lines[0])}<br>${e(lines[1])}</p>
+<p><a href="${link}">${e(link)}</a></p>
+<p style="color:#888;font-size:12px">You turned on tag emails for your Wabble account. <a href="${off}" style="color:#888">Turn them off</a>.</p>`,
       headers: { 'List-Unsubscribe': `<${off}>` },
     })
     // Let a later link try again if this one didn't go out.

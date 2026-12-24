@@ -3,6 +3,7 @@
 // connector made it, plus get_bill and hide_bill. Everything is keyed by the
 // account's owner string (u:<Wabble user id>), like the site's History.
 import { db, IMAGE_BUCKET, rememberSplit } from '../_shared/db.ts'
+import { itemShares } from '../_shared/shares.ts'
 
 export class ToolError extends Error {}
 
@@ -67,24 +68,6 @@ function requireWrite(ctx: Ctx) {
 }
 
 /** personTotals from receipt_items.dart: items by portions, extras in proportion. */
-function itemShares(items: Item[], assignments: Record<string, Weights>, tax: number, tip: number,
-  discount: number, memberIds: string[]): Record<string, number> {
-  const sub: Record<string, number> = Object.fromEntries(memberIds.map(m => [m, 0]))
-  const itemsTotal = items.reduce((a, i) => a + Number(i.total_price || 0), 0)
-  for (const it of items) {
-    const w = assignments[String(it.id)] ?? {}
-    const claimed = Object.values(w).reduce((a, b) => a + Number(b), 0)
-    if (claimed <= 0) continue
-    const qty = it.quantity > 0 ? it.quantity : claimed
-    const divisor = claimed > qty ? claimed : qty
-    for (const [m, weight] of Object.entries(w)) if (m in sub) sub[m] += Number(weight) / divisor * Number(it.total_price)
-  }
-  const grand = itemsTotal > 0 ? itemsTotal : Object.values(sub).reduce((a, b) => a + b, 0)
-  const extras = tax + tip - discount, n = Object.keys(sub).length
-  return Object.fromEntries(Object.entries(sub).map(([m, s]) =>
-    [m, s + extras * (grand > 0 ? s / grand : (n ? 1 / n : 0))]))
-}
-
 type Who = (name: unknown, field: string) => string
 
 /** An item's had_by (names, or {name, portions}) → {person id: portions}. */
