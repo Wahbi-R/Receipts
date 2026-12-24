@@ -5,14 +5,17 @@
 //   get          { id }                  a split by its link id + claims + photo names; adds it to History
 //   claim        { id, person_id }       "This is me"
 //   unclaim      { id, person_id }       undo — your own claim, or any claim on a split you made
-//   link_friend  { id, person_id, friend } creator ties a person to a friend's account (past split-mate or findable @username)
+//   link_friend  { id, person_id, friend } creator ties a person to a friend's account (past split-mate or findable @username);
+//                                        emails the friend if they turned on tag emails (once per bill)
 //   remove_image { id, name }            take a receipt photo off the split, for everyone: whoever made it,
 //                                        or a signed-in account that's one of the people on it
 //   history      { }                     every split you made, opened or claimed, newest first
 //   import       { ids }                 splits this browser made before History lived on the server
 //   hide         { id }                  take a split off your History
 //   link_account { }                    after signing in: move this browser's claims/History to the account
-//   profile      { display_name?, username?, discoverable? }  read or update your account profile
+//   profile      { display_name?, username?, discoverable?, notify_tagged? }  read or update your account
+//                                        profile; notify_tagged = email me when someone tags me on a bill
+//   unsubscribe  { token }               the "turn these emails off" link in a tag email (no sign-in needed)
 //   find_user    { username }            exact @username lookup (only people who chose to be findable)
 //   friends      { }                     accounts you've been on a split with (for suggestions)
 //   forget_account { }                  before deleting the account: give its splits back to this
@@ -21,7 +24,10 @@
 //   revoke_connector { id }             disconnect one
 import { cors, fail, json } from '../_shared/http.ts'
 import { identify, type Who } from '../_shared/identity.ts'
-import { db, IMAGE_BUCKET, rememberSplit, UUID } from '../_shared/db.ts'
+import { actorName, db, IMAGE_BUCKET, rememberSplit, UUID } from '../_shared/db.ts'
+import { escapeHtml, sendEmail } from '../_shared/email.ts'
+
+const SITE = 'https://receipts.wabble.ca'
 
 class ApiError extends Error {
   constructor(public status: number, message: string) { super(message) }
@@ -152,6 +158,7 @@ const actions: Record<string, (who: Who, args: Args) => Promise<unknown>> = {
     need(!claims.some(c => c.owner === `u:${friend}`), 409, "They're already someone else on this split")
     await db.from('split_claims').insert({ split_id: id, person_id: personId, owner: `u:${friend}`, claimed_by: owner })
     await rememberSplit(`u:${friend}`, id, 'viewer')
+    if (`u:${friend}` !== owner) await emailTagged(friend, personId, split, owner)
     return { claims: await describeClaims(await claimsFor([id]), owner) }
   },
 
@@ -233,6 +240,7 @@ const actions: Record<string, (who: Who, args: Args) => Promise<unknown>> = {
     await db.from('split_access').delete().eq('owner', device)
     await db.from('receipt_splits').update({ created_by: user }).eq('created_by', device)
     await ensureAccount(who)
+    await syncTagEmails(who)
     return { linked: true, splits: (access ?? []).length }
   },
 
@@ -253,6 +261,7 @@ const actions: Record<string, (who: Who, args: Args) => Promise<unknown>> = {
     await db.from('split_access').delete().eq('owner', user)
     await db.from('receipt_splits').update({ created_by: device }).eq('created_by', user)
     await db.from('connector_tokens').delete().eq('owner', user)
+    await db.from('tag_emails').delete().eq('user_id', who.userId)
     await db.from('accounts').delete().eq('user_id', who.userId)
     return { forgotten: true, splits: (access ?? []).length }
   },
@@ -280,6 +289,11 @@ const actions: Record<string, (who: Who, args: Args) => Promise<unknown>> = {
     const patch: Record<string, unknown> = {}
     if (typeof args.display_name === 'string') patch.display_name = args.display_name.trim().slice(0, 60) || null
     if (typeof args.discoverable === 'boolean') patch.discoverable = args.discoverable
+    if (typeof args.notify_tagged === 'boolean') {
+      need(!args.notify_tagged || who.email, 422, "Your account has no email address to send to")
+      patch.notify_tagged = args.notify_tagged
+      patch.notify_email = args.notify_tagged ? who.email : null
+    }
     if (args.username !== undefined) {
       const u = args.username === null ? null : String(args.username).trim().replace(/^@/, '').toLowerCase()
       need(u === null || /^[a-z0-9_.]{3,24}$/.test(u), 422, 'Usernames are 3–24 letters, numbers, _ or .')
@@ -291,8 +305,18 @@ const actions: Record<string, (who: Who, args: Args) => Promise<unknown>> = {
       need(!error || !String(error.message).includes('duplicate'), 409, 'That username is taken')
       need(!error, 502, error?.message ?? '')
     }
-    const { data } = await db.from('accounts').select('display_name, username, discoverable').eq('user_id', who.userId).single()
-    return { ...data, email: who.email }
+    await syncTagEmails(who)
+    const { data } = await db.from('accounts').select('display_name, username, discoverable, notify_tagged').eq('user_id', who.userId).single()
+    return { ...data, notify_tagged: !!data?.notify_tagged, email: who.email }
+  },
+
+  async unsubscribe(_who, args) {
+    const token = String(args.token ?? '')
+    need(UUID.test(token), 422, "That link isn't valid")
+    const { data } = await db.from('accounts').update({ notify_tagged: false, notify_email: null, updated_at: new Date().toISOString() })
+      .eq('unsubscribe_token', token).select('user_id')
+    need(data?.length, 404, "That link isn't valid anymore")
+    return { unsubscribed: true }
   },
 
   async find_user(_who, args) {
@@ -331,6 +355,73 @@ const actions: Record<string, (who: Who, args: Args) => Promise<unknown>> = {
       }),
     }
   },
+}
+
+/** Fill in tag emails from the sign-up choice (only if never chosen), and keep the
+ *  address in step with the account's sign-in email while they're on. */
+async function syncTagEmails(who: Who) {
+  if (!who.userId) return
+  const { data: a } = await db.from('accounts').select('notify_tagged, notify_email').eq('user_id', who.userId).maybeSingle()
+  if (!a) return
+  const now = new Date().toISOString()
+  if (a.notify_tagged === null && who.tagEmails && who.email) {
+    await db.from('accounts').update({ notify_tagged: true, notify_email: who.email, updated_at: now }).eq('user_id', who.userId)
+  } else if (a.notify_tagged && who.email && a.notify_email !== who.email) {
+    await db.from('accounts').update({ notify_email: who.email, updated_at: now }).eq('user_id', who.userId)
+  }
+}
+
+function money(total: unknown, currency?: string): string | null {
+  const n = Number(total)
+  if (!isFinite(n) || n <= 0) return null
+  try {
+    // Same as the site (src/lib/money.ts): no currency on the receipt means dollars.
+    return new Intl.NumberFormat('en', { style: 'currency', currency: currency || 'USD', currencyDisplay: 'narrowSymbol' }).format(n)
+  } catch {
+    return `$${n.toFixed(2)}`
+  }
+}
+
+/** "Wab tagged you on Dinner": only if they turned it on, and once per bill. Never throws. */
+async function emailTagged(
+  friendId: string, personId: number,
+  split: { id: string; receipt: { title?: string; total?: number; currency?: string } | null; people: { id: number; name: string }[] },
+  owner: string,
+) {
+  try {
+    const { data: acct } = await db.from('accounts').select('display_name, notify_tagged, notify_email, unsubscribe_token')
+      .eq('user_id', friendId).maybeSingle()
+    if (!acct?.notify_tagged || !acct.notify_email) return
+    const { error: dup } = await db.from('tag_emails').insert({ split_id: split.id, user_id: friendId })
+    if (dup) return   // already emailed about this bill
+    const by = (await actorName(owner, split.id, split.people)) ?? 'A friend'
+    const as = split.people.find(p => p.id === personId)?.name ?? null
+    const title = split.receipt?.title?.trim() || 'a receipt'
+    const total = money(split.receipt?.total, split.receipt?.currency)
+    const link = `${SITE}/?s=${split.id}`
+    const off = `${SITE}/?unsubscribe=${acct.unsubscribe_token}`
+    const what = `${title}${total ? ` (${total})` : ''}`
+    const asText = as && as !== acct.display_name ? ` as ${as}` : ''
+    const e = escapeHtml
+    const sent = await sendEmail({
+      to: acct.notify_email,
+      subject: `${by} tagged you on ${title}`,
+      text: `${by} tagged you${asText} on ${what} on Wabble Receipts.\n\nSee your share and mark yourself paid: ${link}\n\n` +
+        `You get this because you turned on tag emails for your Wabble account. Turn them off: ${off}`,
+      html: `<div style="font-family:system-ui,-apple-system,Segoe UI,sans-serif;font-size:15px;line-height:1.5;color:#111;max-width:480px">
+<p><b>${e(by)}</b> tagged you${e(asText)} on <b>${e(title)}</b>${total ? ` (${e(total)})` : ''} on Wabble Receipts.</p>
+<p><a href="${link}" style="display:inline-block;background:#10b981;color:#fff;text-decoration:none;font-weight:600;padding:10px 18px;border-radius:12px">Open the bill</a></p>
+<p style="color:#555">See your share and mark yourself paid.</p>
+<p style="font-size:12px;color:#888;margin-top:28px">You get this because you turned on tag emails for your Wabble account.
+<a href="${off}" style="color:#888">Turn these emails off</a>, or change it any time in Account on receipts.wabble.ca.</p>
+</div>`,
+      headers: { 'List-Unsubscribe': `<${off}>` },
+    })
+    // Let a later link try again if this one didn't go out.
+    if (!sent) await db.from('tag_emails').delete().eq('split_id', split.id).eq('user_id', friendId)
+  } catch (err) {
+    console.error('tag email', err)
+  }
 }
 
 async function ensureAccount(who: Who) {

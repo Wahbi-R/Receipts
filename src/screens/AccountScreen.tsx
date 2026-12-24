@@ -70,6 +70,7 @@ export function SignedOut() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [name, setName] = useState('')
+  const [tagEmails, setTagEmails] = useState(false)
   const { busy, run, note } = useAction()
 
   const submit = (e: FormEvent) => {
@@ -77,7 +78,7 @@ export function SignedOut() {
     void run(async () => {
       if (mode === 'in') { await signIn(email, password); return }
       if (mode === 'forgot') { await resetPassword(email); return 'Check your email for a link to set a new password.' }
-      const needsConfirm = await signUp(email, password, name)
+      const needsConfirm = await signUp(email, password, name, tagEmails)
       return needsConfirm ? `Almost done: we sent a confirmation link to ${email.trim()}.` : undefined
     })
   }
@@ -93,6 +94,14 @@ export function SignedOut() {
         {mode !== 'forgot' && <input className={input} type="password" required minLength={8} placeholder="Password"
           value={password} onChange={e => setPassword(e.target.value)}
           autoComplete={mode === 'up' ? 'new-password' : 'current-password'} />}
+        {mode === 'up' && (
+          <label className="flex items-start gap-2 text-sm py-1">
+            <input type="checkbox" className="mt-1 accent-emerald-500" checked={tagEmails}
+              onChange={e => setTagEmails(e.target.checked)} />
+            <span>Email me when a friend tags me on a new receipt
+              <span className="block text-xs text-gray-400">Optional. You can turn it off any time.</span></span>
+          </label>
+        )}
         <button className={primary} disabled={busy}>
           {mode === 'up' ? 'Create account' : mode === 'forgot' ? 'Send reset link' : 'Sign in'}
         </button>
@@ -180,6 +189,15 @@ function SignedIn() {
           <button className={primary} disabled={busy}>Save</button>
           {note}
         </form>
+      </Card>
+
+      <Card title="Emails" note={`Sent to ${user.email ?? 'your email'}. Each one has a link to turn them off.`}>
+        <label className="flex items-start gap-2 text-sm py-1">
+          <input type="checkbox" className="mt-1 accent-emerald-500" checked={!!profile?.notify_tagged}
+            disabled={busy || !profile} onChange={e => void save({ notify_tagged: e.target.checked })} />
+          <span>Email me when a friend tags me on a new receipt
+            <span className="block text-xs text-gray-400">When a friend links you to someone on their bill, you get an email with the link.</span></span>
+        </label>
       </Card>
 
       {passkeys && <Passkeys />}

@@ -14,6 +14,7 @@ export interface Who {
   userId: string | null
   email: string | null
   name: string | null         // the account's own name (user_metadata), if any
+  tagEmails: boolean          // ticked "email me when I'm tagged" at sign-up (user_metadata.tag_emails)
 }
 
 async function sha256(text: string): Promise<string> {
@@ -24,7 +25,7 @@ async function sha256(text: string): Promise<string> {
 export async function identify(req: Request): Promise<Who> {
   const token = req.headers.get('x-device-token') ?? ''
   const device = /^[A-Za-z0-9_-]{32,128}$/.test(token) ? `d:${await sha256(token)}` : null
-  let userId: string | null = null, email: string | null = null, name: string | null = null
+  let userId: string | null = null, email: string | null = null, name: string | null = null, tagEmails = false
   const jwt = req.headers.get('x-wabble-token')
   if (jwt) {
     try {
@@ -36,9 +37,10 @@ export async function identify(req: Request): Promise<Who> {
       // deno-lint-ignore no-explicit-any
       const meta = (payload as any).user_metadata ?? {}
       name = meta.display_name ?? meta.full_name ?? meta.name ?? null
+      tagEmails = meta.tag_emails === true
     } catch {
       // An expired or foreign token: carry on as the device.
     }
   }
-  return { owner: userId ? `u:${userId}` : device, device, userId, email, name }
+  return { owner: userId ? `u:${userId}` : device, device, userId, email, name, tagEmails }
 }

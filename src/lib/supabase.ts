@@ -142,6 +142,18 @@ export async function checkUrlForSplit() {
     }
     return
   }
+  // "Turn these emails off" in a tag email.
+  const unsubscribe = params.get('unsubscribe')
+  if (unsubscribe) {
+    history.replaceState({}, '', window.location.pathname)
+    try {
+      await callApi('unsubscribe', { token: unsubscribe })
+      useSplitStore.getState().showToast("Done. You won't get tag emails anymore. Turn them back on in Account.")
+    } catch (e) {
+      alert((e as Error).message)
+    }
+    return
+  }
   const id = params.get('s')
   if (!id) return
 

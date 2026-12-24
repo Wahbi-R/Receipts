@@ -91,4 +91,4 @@ export interface HistorySplit {
 }
 
 export interface Friend { id: string; name: string; username: string | null }
-export interface Profile { display_name: string | null; username: string | null; discoverable: boolean; email: string | null }
+export interface Profile { display_name: string | null; username: string | null; discoverable: boolean; notify_tagged: boolean; email: string | null }
