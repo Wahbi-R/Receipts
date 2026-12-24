@@ -50,17 +50,25 @@ async function loadSplit(id: string) {
  *  "someone", plus the account's display name — never the owner string itself. */
 async function describeClaims(claims: Claim[], owner: string | null) {
   const userIds = [...new Set(claims.filter(c => c.owner.startsWith('u:')).map(c => c.owner.slice(2)))]
-  const names = new Map<string, string | null>()
+  const names = new Map<string, { name: string | null; username: string | null }>()
   if (userIds.length) {
-    const { data } = await db.from('accounts').select('user_id, display_name, username').in('user_id', userIds)
-    for (const a of data ?? []) names.set(a.user_id, a.display_name ?? (a.username ? `@${a.username}` : null))
+    const { data } = await db.from('accounts').select('user_id, display_name, username, discoverable').in('user_id', userIds)
+    for (const a of data ?? []) {
+      // The @username is only shown for people who chose to be findable by it.
+      const username = a.discoverable && a.username ? a.username : null
+      names.set(a.user_id, { name: a.display_name ?? (username ? `@${username}` : null), username })
+    }
   }
-  return claims.map(c => ({
-    person_id: c.person_id,
-    mine: !!owner && c.owner === owner,
-    account: c.owner.startsWith('u:'),
-    account_name: c.owner.startsWith('u:') ? names.get(c.owner.slice(2)) ?? null : null,
-  }))
+  return claims.map(c => {
+    const acct = c.owner.startsWith('u:') ? names.get(c.owner.slice(2)) : undefined
+    return {
+      person_id: c.person_id,
+      mine: !!owner && c.owner === owner,
+      account: c.owner.startsWith('u:'),
+      account_name: acct?.name ?? null,
+      username: acct?.username ?? null,
+    }
+  })
 }
 
 async function claimsFor(ids: string[]): Promise<Claim[]> {
@@ -282,7 +290,7 @@ const actions: Record<string, (who: Who, args: Args) => Promise<unknown>> = {
     const owner = requireOwner(who)
     const ids = (await friendOwners(owner)).map(o => o.slice(2))
     if (!ids.length) return { friends: [] }
-    const { data: accts } = await db.from('accounts').select('user_id, display_name, username').in('user_id', ids)
+    const { data: accts } = await db.from('accounts').select('user_id, display_name, username, discoverable').in('user_id', ids)
     // Fall back to the name they had on a shared split.
     const { data: claims } = await db.from('split_claims').select('owner, person_id, split_id')
       .in('owner', ids.map(i => `u:${i}`)).limit(500)
@@ -300,7 +308,9 @@ const actions: Record<string, (who: Who, args: Args) => Promise<unknown>> = {
     return {
       friends: ids.map(id => {
         const a = (accts ?? []).find(x => x.user_id === id)
-        return { id, name: a?.display_name ?? nameOn(`u:${id}`) ?? (a?.username ? `@${a.username}` : 'Friend'), username: a?.username ?? null }
+        // Only findable people's @username leaves the server.
+        const username = a?.discoverable && a.username ? a.username : null
+        return { id, name: a?.display_name ?? nameOn(`u:${id}`) ?? (username ? `@${username}` : 'Friend'), username }
       }),
     }
   },

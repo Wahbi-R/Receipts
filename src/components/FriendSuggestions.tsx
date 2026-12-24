@@ -51,6 +51,15 @@ export default function FriendSuggestions() {
   }
 
   const chip = 'px-3 py-1 rounded-full text-xs font-semibold border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 hover:border-emerald-500 active:scale-[.97] transition-all'
+  // Name on top, the @username small and grey under it (only findable people have one).
+  const label = (f: Friend, mark: string) => (
+    <span className="inline-flex flex-col items-start leading-tight">
+      <span>{mark} {f.name}</span>
+      {f.username && f.name.toLowerCase() !== `@${f.username}` && (
+        <span className="text-[10px] font-normal text-gray-400">@{f.username}</span>
+      )}
+    </span>
+  )
   const suggestions = friends.filter(f => !linkedFriends.has(f.id))
 
   return (
@@ -64,7 +73,7 @@ export default function FriendSuggestions() {
           {suggestions.slice(0, 12).map(f => (
             <button key={f.id} className={chip} onClick={() => add(f.name, { kind: 'friend', id: f.id, name: f.name })}
               title={taken(f.name) ? `Link the ${f.name} already here to their account` : undefined}>
-              {taken(f.name) ? '🔗' : '+'} {f.name}
+              {label(f, taken(f.name) ? '🔗' : '+')}
             </button>
           ))}
         </div>
@@ -80,7 +89,7 @@ export default function FriendSuggestions() {
       {found && found !== 'none' && (
         <button className={`${chip} self-start`} onClick={() => {
           void add(found.name, { kind: 'friend', id: found.id, name: found.name }); setFound(null); setLookup('')
-        }}>+ {found.name} <span className="text-gray-400">@{found.username}</span></button>
+        }}>{label(found, '+')}</button>
       )}
     </div>
   )

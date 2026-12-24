@@ -68,6 +68,7 @@ export interface ClaimInfo {
   mine: boolean
   account: boolean          // claimed by a signed-in account (vs. a device)
   account_name: string | null
+  username: string | null   // their @username, only when they chose to be findable
 }
 
 export interface SplitResponse {

@@ -7,7 +7,7 @@ import type { HistoryEntry } from '../types'
 import { useFlash, FLASH_CLASS } from '../hooks/useFlash'
 import { useMoney, useAltMoney, useCurrencies, formatMoney } from '../lib/money'
 import { useItemNames } from '../lib/names'
-import ClaimControls, { WhoAreYou } from '../components/ClaimControls'
+import ClaimControls, { ClaimHandle, WhoAreYou } from '../components/ClaimControls'
 
 function UnaccountedWarning({ list, extrasRate, onFix }: { list: UnaccountedItem[]; extrasRate: number; onFix: () => void }) {
   const money = useMoney()
@@ -382,7 +382,10 @@ export default function SummaryScreen() {
             >
               <div className="flex flex-wrap items-center gap-2">
                 <span className="w-3 h-3 rounded-full" style={{ backgroundColor: person.color }} />
-                <span className="font-semibold">{person.name}</span>
+                <span className="flex flex-col leading-tight">
+                  <span className="font-semibold">{person.name}</span>
+                  <ClaimHandle personId={person.id} name={person.name} />
+                </span>
                 {isApproved && (
                   <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-100 dark:bg-emerald-900/40 px-1.5 py-0.5 rounded-full">
                     ✓ Looks good

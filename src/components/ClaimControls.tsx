@@ -58,6 +58,19 @@ export default function ClaimControls({ personId }: { personId: number }) {
 }
 
 /**
+ * The claimed account's @username, small and grey under the person's name, so
+ * others can find them by it later. Only findable accounts send one (receipt-api).
+ */
+export function ClaimHandle({ personId, name }: { personId: number; name: string }) {
+  const splitId = useSplitStore(s => s.splitId)
+  const { claims, splitId: claimsFor } = useClaims()
+  if (!splitId || claimsFor !== splitId) return null
+  const username = claimFor(claims, personId)?.username
+  if (!username || name.trim().toLowerCase() === `@${username}`) return null
+  return <span className="text-[11px] font-normal text-gray-400">@{username}</span>
+}
+
+/**
  * "Which one are you?" at the top of a shared split's summary, for a viewer who
  * hasn't picked themselves yet: one big tap on their name ties that person to
  * them, so the bill lands in their History and counts toward what they owe.
