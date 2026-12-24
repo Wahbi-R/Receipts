@@ -5,8 +5,14 @@ import { usePendingLinks } from '../lib/pendingLinks'
 
 export default function PeopleScreen() {
   const people = useSplitStore(s => s.people)
-  const { addPerson, removePerson, setScreen } = useSplitStore()
+  const { addPerson, removePerson, renamePerson, setScreen } = useSplitStore()
   const [name, setName] = useState('')
+  // Renaming: the person being edited and the name typed so far.
+  const [editing, setEditing] = useState<{ id: number; name: string } | null>(null)
+  const saveRename = () => {
+    if (editing) renamePerson(editing.id, editing.name)
+    setEditing(null)
+  }
   const links = usePendingLinks(s => s.links)
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -52,6 +58,7 @@ export default function PeopleScreen() {
       <FriendSuggestions />
 
       {people.length > 0 && (
+        <div className="flex flex-col gap-1.5">
         <div className="flex flex-wrap gap-2 min-h-12">
           {people.map(person => (
             <div
@@ -59,7 +66,31 @@ export default function PeopleScreen() {
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-white text-sm font-semibold"
               style={{ backgroundColor: person.color }}
             >
-              <span>{person.name}</span>
+              {editing?.id === person.id ? (
+                <input
+                  autoFocus
+                  value={editing.name}
+                  onChange={e => setEditing({ id: person.id, name: e.target.value })}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') { e.preventDefault(); saveRename() }
+                    if (e.key === 'Escape') setEditing(null)
+                  }}
+                  onBlur={saveRename}
+                  onFocus={e => e.target.select()}
+                  maxLength={24}
+                  aria-label={`New name for ${person.name}`}
+                  size={Math.max(4, editing.name.length)}
+                  className="bg-white/25 rounded px-1 text-white placeholder-white/70 outline-none"
+                />
+              ) : (
+                <button
+                  onClick={() => setEditing({ id: person.id, name: person.name })}
+                  title={`Rename ${person.name}`}
+                  className="hover:underline underline-offset-2"
+                >
+                  {person.name}
+                </button>
+              )}
               {links[person.id] && <span title={links[person.id].kind === 'me' ? 'You' : 'Linked to their account'}>{links[person.id].kind === 'me' ? '· you' : '🔗'}</span>}
               <button
                 onClick={() => { removePerson(person.id); usePendingLinks.getState().set(person.id, null) }}
@@ -69,6 +100,8 @@ export default function PeopleScreen() {
               </button>
             </div>
           ))}
+        </div>
+        <p className="text-[11px] text-gray-400">Tap a name to fix it. What they had stays the same.</p>
         </div>
       )}
 

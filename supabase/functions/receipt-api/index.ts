@@ -6,6 +6,8 @@
 //   claim        { id, person_id }       "This is me"
 //   unclaim      { id, person_id }       undo — your own claim, or any claim on a split you made
 //   link_friend  { id, person_id, friend } creator ties a person to a friend's account (past split-mate or findable @username)
+//   remove_image { id, name }            take a receipt photo off the split, for everyone: whoever made it,
+//                                        or a signed-in account that's one of the people on it
 //   history      { }                     every split you made, opened or claimed, newest first
 //   import       { ids }                 splits this browser made before History lived on the server
 //   hide         { id }                  take a split off your History
@@ -151,6 +153,21 @@ const actions: Record<string, (who: Who, args: Args) => Promise<unknown>> = {
     await db.from('split_claims').insert({ split_id: id, person_id: personId, owner: `u:${friend}`, claimed_by: owner })
     await rememberSplit(`u:${friend}`, id, 'viewer')
     return { claims: await describeClaims(await claimsFor([id]), owner) }
+  },
+
+  async remove_image(who, args) {
+    const owner = requireOwner(who)
+    const id = splitId(args)
+    const name = String(args.name ?? '')
+    need(/^\d+\.[a-z0-9]{2,5}$/i.test(name), 422, 'name is not a photo of this split')
+    const split = await loadSplit(id)
+    const onBill = owner.startsWith('u:') && (await claimsFor([id])).some(c => c.owner === owner)
+    need(split.created_by === owner || onBill, 403,
+      'Only whoever made the bill, or someone signed in who has said which person they are on it, can remove photos')
+    need((await imageNames(id)).includes(name), 404, 'That photo is already gone')
+    const { error } = await db.storage.from(IMAGE_BUCKET).remove([`${id}/${name}`])
+    need(!error, 502, error?.message ?? '')
+    return { images: await imageNames(id) }
   },
 
   async history(who) {

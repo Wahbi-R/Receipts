@@ -265,7 +265,8 @@ async function photoArg(args: Args): Promise<{ data: Uint8Array; ext: string } |
 }
 async function uploadPhoto(splitId: string, data: Uint8Array, ext: string): Promise<string | null> {
   const { data: existing } = await db.storage.from(IMAGE_BUCKET).list(splitId)
-  const next = (existing ?? []).map(f => parseInt(f.name, 10)).filter(n => !isNaN(n)).reduce((a, b) => Math.max(a, b + 1), 0)
+  // Never below the time now, so a removed photo's name (maybe still cached) isn't reused.
+  const next = (existing ?? []).map(f => parseInt(f.name, 10)).filter(n => !isNaN(n)).reduce((a, b) => Math.max(a, b + 1), Date.now())
   const { error } = await db.storage.from(IMAGE_BUCKET).upload(`${splitId}/${next}.${ext}`, data, { contentType: IMAGE_TYPES[ext] })
   return error ? error.message : null
 }

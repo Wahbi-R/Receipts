@@ -123,6 +123,8 @@ function diffKeys(before: Record<number, unknown>, after: Record<number, unknown
 export interface ReceiptImage {
   base64: string
   mediaType: string
+  /** File name in storage (e.g. "2.jpg") once the photo is on a shared split. */
+  name?: string
 }
 
 interface SplitStore {
@@ -162,6 +164,8 @@ interface SplitStore {
   setPayer(personId: number | null): void
   updateMeta(field: 'subtotal' | 'discount' | 'tax' | 'tip', value: number): void
   addPerson(name: string): void
+  /** Change a person's name. Their id (and so who had what) stays the same. */
+  renamePerson(id: number, name: string): void
   removePerson(id: number): void
   toggleAssignment(itemId: number, personId: number): void
   setWeight(itemId: number, personId: number, weight: number): void
@@ -278,6 +282,12 @@ export const useSplitStore = create<SplitStore>((set, _get) => ({
       people: [...s.people, { id, name, color: personColor(s.people.length) }],
       _nextPersonId: id + 1,
     }
+  }),
+
+  renamePerson: (id, name) => set(s => {
+    const next = name.trim().slice(0, 24)
+    if (!next) return s
+    return { people: s.people.map(p => p.id === id ? { ...p, name: next } : p) }
   }),
 
   removePerson: (id) => set(s => {

@@ -34,10 +34,12 @@ const IMAGE_BUCKET = 'receipt-images'
 
 const UPLOAD_ATTEMPTS = 3
 
+const imageFileName = (index: number, img: ReceiptImage) =>
+  `${index}.${img.mediaType.split('/')[1]?.replace('jpeg', 'jpg') ?? 'jpg'}`
+
 /** Uploads one photo as `<splitId>/<index>.<ext>`, retrying a few times. */
 async function uploadImage(splitId: string, index: number, img: ReceiptImage): Promise<boolean> {
-  const ext = img.mediaType.split('/')[1]?.replace('jpeg', 'jpg') ?? 'jpg'
-  const path = `${splitId}/${index}.${ext}`
+  const path = `${splitId}/${imageFileName(index, img)}`
   const bytes = Uint8Array.from(atob(img.base64), c => c.charCodeAt(0))
   const blob = new Blob([bytes], { type: img.mediaType })
   for (let attempt = 1; attempt <= UPLOAD_ATTEMPTS; attempt++) {
@@ -52,31 +54,41 @@ async function uploadImage(splitId: string, index: number, img: ReceiptImage): P
   return false
 }
 
-/** Uploads every photo (retrying each a few times). Returns how many still failed. */
-export async function uploadImages(splitId: string, images: ReceiptImage[]): Promise<number> {
+/** Uploads every photo (retrying each a few times). Returns the photos with their
+ *  file names (so they can be removed later) and how many still failed. */
+export async function uploadImages(splitId: string, images: ReceiptImage[]): Promise<{ images: ReceiptImage[]; failed: number }> {
   const results = await Promise.all(images.map((img, i) => uploadImage(splitId, i, img)))
-  return results.filter(ok => !ok).length
+  return {
+    images: images.map((img, i) => results[i] ? { ...img, name: imageFileName(i, img) } : img),
+    failed: results.filter(ok => !ok).length,
+  }
 }
 
 /**
- * Add a photo to a split that's already shared. Uses the lowest free number, so a
- * photo that failed to upload originally (e.g. 0.jpg) slots back into its place.
+ * Add a photo to a split that's already shared. It's numbered after every photo
+ * there and never below the time now, so a removed photo's name is never used
+ * again (its old copy may still be cached under that address).
  * Returns the split's photos in order, or null if the upload failed.
  */
 export async function addImageToSplit(splitId: string, img: ReceiptImage): Promise<ReceiptImage[] | null> {
   const { images: names } = await callApi<SplitResponse>('get', { id: splitId })
-  const used = new Set(names.map(n => parseInt(n, 10)))
-  let index = 0
-  while (used.has(index)) index++
+  const index = names.map(n => parseInt(n, 10)).filter(n => !isNaN(n)).reduce((a, b) => Math.max(a, b + 1), Date.now())
   if (!await uploadImage(splitId, index, img)) return null
-  return fetchSharedImages(splitId, [...names, `${index}.${img.mediaType.split('/')[1]?.replace('jpeg', 'jpg') ?? 'jpg'}`])
+  return fetchSharedImages(splitId, [...names, imageFileName(index, img)])
+}
+
+/** Remove a photo from a shared split for everyone (receipt-api checks who may).
+ *  Returns the photo names still there. */
+export async function removeImageFromSplit(splitId: string, name: string): Promise<string[]> {
+  const res = await callApi<{ images: string[] }>('remove_image', { id: splitId, name })
+  return res.images
 }
 
 /** The split's photos, by the file names receipt-api lists (the bucket is public,
  *  so each one downloads by its URL; listing the bucket isn't allowed). */
 async function fetchSharedImages(splitId: string, names: string[]): Promise<ReceiptImage[]> {
   const ordered = [...names].sort((a, b) => parseInt(a, 10) - parseInt(b, 10))
-  const images = await Promise.all(ordered.map(async name => {
+  const images = await Promise.all(ordered.map(async (name): Promise<ReceiptImage | null> => {
     const { data } = supabase.storage.from(IMAGE_BUCKET).getPublicUrl(`${splitId}/${name}`)
     try {
       const res = await fetch(data.publicUrl)
@@ -85,7 +97,7 @@ async function fetchSharedImages(splitId: string, names: string[]): Promise<Rece
       let binary = ''
       for (let j = 0; j < bytes.byteLength; j++) binary += String.fromCharCode(bytes[j])
       const ext = name.split('.').pop() ?? 'jpg'
-      return { base64: btoa(binary), mediaType: ext === 'jpg' ? 'image/jpeg' : `image/${ext}` }
+      return { base64: btoa(binary), mediaType: ext === 'jpg' ? 'image/jpeg' : `image/${ext}`, name }
     } catch {
       return null
     }
@@ -221,8 +233,9 @@ export function subscribeToSplit(splitId: string): () => void {
       try {
         const { split, images } = await fetchSplit(splitId)
         useSplitStore.getState().applyRemoteSplit(split)
-        // Someone may have added a receipt photo
-        if (images.length !== useSplitStore.getState().images.length) {
+        // Someone may have added or removed a receipt photo
+        const have = useSplitStore.getState().images.map(i => i.name ?? '').join('|')
+        if ([...images].sort((a, b) => parseInt(a, 10) - parseInt(b, 10)).join('|') !== have) {
           useSplitStore.getState().setImages(await fetchSharedImages(splitId, images))
         }
       } catch (e) {

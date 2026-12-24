@@ -5,12 +5,17 @@ import { useAuth } from '../lib/auth'
 import { callApi, type Friend } from '../lib/receiptsApi'
 import { usePendingLinks, flushLinks, type LinkTarget } from '../lib/pendingLinks'
 import { flushSave } from '../lib/autosave'
+import type { ClaimInfo } from '../lib/receiptsApi'
+
+const NO_CLAIMS: ClaimInfo[] = []
 
 /**
  * Quick-add on the People step: yourself (signed in), people you've split with
  * before, and anyone findable by their exact @username. Adding one this way
  * links that person to their account, so the split lands in their History
- * without them tapping "This is me".
+ * without them tapping "This is me". When the bill already has people nobody
+ * has linked yet and none has that exact name, you pick: link one of them
+ * (keeping what they had, optionally renaming them) or add a new person.
  */
 export default function FriendSuggestions() {
   const people = useSplitStore(s => s.people)
@@ -21,6 +26,10 @@ export default function FriendSuggestions() {
   const [friends, setFriends] = useState<Friend[]>([])
   const [lookup, setLookup] = useState('')
   const [found, setFound] = useState<Friend | null | 'none'>(null)
+  // Picking who on the bill an account is, when its name matches nobody.
+  const [picking, setPicking] = useState<{ name: string; target: LinkTarget } | null>(null)
+  const [renameToo, setRenameToo] = useState(false)
+  const claims = useClaims(s => s.splitId === splitId ? s.claims : NO_CLAIMS)
 
   useEffect(() => {
     callApi<{ friends: Friend[] }>('friends').then(r => setFriends(r.friends)).catch(() => {})
@@ -34,13 +43,24 @@ export default function FriendSuggestions() {
   const meQueued = Object.values(links).some(l => l.kind === 'me')
   const taken = (name: string) => people.some(p => p.name.trim().toLowerCase() === name.trim().toLowerCase())
 
-  const add = async (name: string, target: LinkTarget) => {
+  // People on the bill not yet tied to anyone (no "This is me", no link queued).
+  const unlinked = people.filter(p => !links[p.id] && !claims.some(c => c.person_id === p.id))
+
+  const link = async (personId: number | 'new', name: string, target: LinkTarget, rename = false) => {
     const store = useSplitStore.getState()
-    const existing = store.people.find(p => p.name.trim().toLowerCase() === name.trim().toLowerCase())
-    if (!existing) store.addPerson(name)
-    const person = existing ?? useSplitStore.getState().people.slice(-1)[0]
-    usePendingLinks.getState().set(person.id, target)
+    if (personId === 'new') store.addPerson(name)
+    else if (rename) store.renamePerson(personId, name)
+    const id = personId === 'new' ? useSplitStore.getState().people.slice(-1)[0].id : personId
+    usePendingLinks.getState().set(id, target)
+    setPicking(null)
     if (splitId) { await flushSave(); await flushLinks(splitId) }
+  }
+
+  const add = async (name: string, target: LinkTarget) => {
+    const existing = useSplitStore.getState().people.find(p => p.name.trim().toLowerCase() === name.trim().toLowerCase())
+    if (existing) return link(existing.id, name, target)
+    if (unlinked.length) { setRenameToo(false); setPicking({ name, target }); return }
+    return link('new', name, target)
   }
 
   const search = async () => {
@@ -86,6 +106,35 @@ export default function FriendSuggestions() {
         <button onClick={search} className="text-sm font-semibold text-emerald-600 px-2">Find</button>
       </div>
       {found === 'none' && <p className="text-xs text-gray-400">Nobody findable with that exact username.</p>}
+      {picking && (
+        <div className="rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 px-3 py-2.5 flex flex-col gap-2">
+          <p className="text-sm font-semibold">
+            {picking.target.kind === 'me' ? 'Which one is you?' : `Is ${picking.name} already on the bill?`}
+          </p>
+          <p className="text-[11px] text-gray-500 dark:text-gray-400">
+            Pick them to link {picking.target.kind === 'me' ? 'your' : 'their'} account. What they had stays the same.
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {unlinked.map(p => (
+              <button key={p.id} onClick={() => link(p.id, picking.name, picking.target, renameToo)}
+                className="px-3 py-1 rounded-full text-xs font-semibold text-white active:scale-[.97] transition-all"
+                style={{ backgroundColor: p.color }}>
+                {p.name}
+              </button>
+            ))}
+          </div>
+          <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300">
+            <input type="checkbox" checked={renameToo} onChange={e => setRenameToo(e.target.checked)} className="accent-emerald-500" />
+            Also rename them to {picking.name}
+          </label>
+          <div className="flex gap-3">
+            <button onClick={() => link('new', picking.name, picking.target)} className="text-xs font-semibold text-emerald-600">
+              + Add {picking.target.kind === 'me' ? 'me' : picking.name} as someone new
+            </button>
+            <button onClick={() => setPicking(null)} className="text-xs text-gray-400 hover:text-gray-600">Cancel</button>
+          </div>
+        </div>
+      )}
       {found && found !== 'none' && (
         <button className={`${chip} self-start`} onClick={() => {
           void add(found.name, { kind: 'friend', id: found.id, name: found.name }); setFound(null); setLookup('')

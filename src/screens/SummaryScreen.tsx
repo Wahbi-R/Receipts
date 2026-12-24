@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from 'react'
 import { useSplitStore, calcPersonTotals, unaccountedItems } from '../store/useSplitStore'
 import type { UnaccountedItem } from '../store/useSplitStore'
-import { saveSplit, uploadImages, addImageToSplit } from '../lib/supabase'
+import { saveSplit, uploadImages, addImageToSplit, removeImageFromSplit } from '../lib/supabase'
+import { useClaims } from '../store/useClaims'
 import { shrinkImage } from '../lib/images'
 import type { HistoryEntry } from '../types'
 import { useFlash, FLASH_CLASS } from '../hooks/useFlash'
@@ -115,7 +116,42 @@ export default function SummaryScreen() {
   const [lightbox, setLightbox] = useState(false)
   const [lightboxIndex, setLightboxIndex] = useState(0)
   const [addingPhoto, setAddingPhoto] = useState(false)
+  const [removingPhoto, setRemovingPhoto] = useState(false)
   const photoInputRef = useRef<HTMLInputElement>(null)
+  // Before the bill is shared, photos are only on this device. Once it is, whoever
+  // made it, or someone signed in who has said which person they are, can remove
+  // one (receipt-api checks this too).
+  const canRemovePhotos = useClaims(c => !splitId || (c.splitId === splitId &&
+    (c.isCreator || c.claims.some(cl => cl.mine && cl.account))))
+
+  const handleRemovePhoto = async (index: number) => {
+    const img = images[index]
+    if (!img || removingPhoto) return
+    const id = useSplitStore.getState().splitId
+    if (!confirm(id ? 'Remove this photo? It will be removed for everyone on the link.' : 'Remove this photo?')) return
+    const closeOrStep = (left: number) => {
+      if (!left) setLightbox(false)
+      else setLightboxIndex(i => Math.min(i, left - 1))
+    }
+    if (!id) {
+      useSplitStore.getState().removeImage(index)
+      closeOrStep(images.length - 1)
+      return
+    }
+    if (!img.name) { alert("This photo didn't finish uploading, so there's nothing to remove for others. Reload the page to see the bill's photos."); return }
+    setRemovingPhoto(true)
+    try {
+      const left = await removeImageFromSplit(id, img.name)
+      const now = useSplitStore.getState().images.filter(i => i.name && left.includes(i.name))
+      useSplitStore.getState().setImages(now)
+      closeOrStep(now.length)
+      addHistory('Removed a receipt photo')
+    } catch (e) {
+      alert(`The photo wasn't removed. ${(e as Error).message}`)
+    } finally {
+      setRemovingPhoto(false)
+    }
+  }
 
   const handleAddPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []).filter(f => f.type.startsWith('image/'))
@@ -190,7 +226,8 @@ export default function SummaryScreen() {
       const id = await saveSplit(receipt, people, assignments, splitId ?? undefined)
       if (isNew && images.length) {
         setLoading(true, 'Uploading receipt images…')
-        const failed = await uploadImages(id, images)
+        const { images: named, failed } = await uploadImages(id, images)
+        useSplitStore.getState().setImages(named)
         if (failed) {
           alert(`${failed} of ${images.length} receipt photo${images.length > 1 ? 's' : ''} didn't upload. The split is saved, but those photos won't show for others.`)
         }
@@ -260,17 +297,28 @@ export default function SummaryScreen() {
       {(images.length > 0 || splitId) && (
         <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
           {images.map((img, i) => (
-            <button
-              key={i}
-              onClick={() => { setLightboxIndex(i); setLightbox(true) }}
-              className="shrink-0 w-24 h-24 rounded-xl overflow-hidden border-2 border-transparent hover:border-emerald-400 active:scale-95 transition-all focus:outline-none focus:border-emerald-400"
-            >
-              <img
-                src={`data:${img.mediaType};base64,${img.base64}`}
-                alt={`Receipt ${i + 1}`}
-                className="w-full h-full object-cover"
-              />
-            </button>
+            <div key={img.name ?? i} className="relative shrink-0">
+              <button
+                onClick={() => { setLightboxIndex(i); setLightbox(true) }}
+                className="block w-24 h-24 rounded-xl overflow-hidden border-2 border-transparent hover:border-emerald-400 active:scale-95 transition-all focus:outline-none focus:border-emerald-400"
+              >
+                <img
+                  src={`data:${img.mediaType};base64,${img.base64}`}
+                  alt={`Receipt ${i + 1}`}
+                  className="w-full h-full object-cover"
+                />
+              </button>
+              {canRemovePhotos && (
+                <button
+                  onClick={() => handleRemovePhoto(i)}
+                  disabled={removingPhoto}
+                  aria-label={`Remove receipt photo ${i + 1}`}
+                  className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/60 text-white text-xs flex items-center justify-center hover:bg-red-500 transition-colors leading-none disabled:opacity-50"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
           ))}
           <button
             onClick={() => photoInputRef.current?.click()}
@@ -284,7 +332,7 @@ export default function SummaryScreen() {
       )}
 
       {/* Lightbox */}
-      {lightbox && images.length > 0 && (
+      {lightbox && images[lightboxIndex] && (
         <div
           className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4"
           onClick={() => setLightbox(false)}
@@ -321,6 +369,15 @@ export default function SummaryScreen() {
           >
             ✕
           </button>
+          {canRemovePhotos && (
+            <button
+              className="absolute top-4 left-4 rounded-full bg-white/10 hover:bg-red-500 px-3 py-1.5 text-sm font-semibold text-white transition-colors disabled:opacity-50"
+              disabled={removingPhoto}
+              onClick={e => { e.stopPropagation(); void handleRemovePhoto(lightboxIndex) }}
+            >
+              {removingPhoto ? 'Removing…' : 'Remove'}
+            </button>
+          )}
         </div>
       )}
 
